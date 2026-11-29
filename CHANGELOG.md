@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.1
+
+- **A compiled build names its code only by the hash it was compiled
+  with.** At run time a compiled build resolves packages through whatever
+  `.dart_tool/package_config.json` sits above the binary, so it used to
+  hash source it was not necessarily compiled from. When that source had
+  been deleted, for example by a pub-cache clean, `Logbook.open` threw a
+  `PathNotFoundException` even though the build had
+  `-Dis_logbook.code`. Now a compiled build opens with the define and
+  never reads source. Without the define, a compiled build doesn't open,
+  even when it sits beside its package's source. A run from source still
+  measures its source and refuses a define that doesn't match.
+- A run from source whose package folder is missing now gets null from
+  `ownHash` instead of an exception.
+- **The code hash changes**:
+  `87358f1ce7ed6a1745e28de8db94d14212cd016bda4631dbf7c615a8a03c5336`.
+
 ## 0.6.0
 
 - **Breaking: the service writes its own `users-assigned-uids` entry
