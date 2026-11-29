@@ -1,0 +1,125 @@
+/// A program's code hash: the [FileSetId] of the `.dart` files in some
+/// folders of some packages, each path listed under a prefix, so `shasum`
+/// can check it without running the program (the README's "Checking it").
+///
+/// [codeHash] decides where the hash comes from. Run from source, it is
+/// measured, and a define given as well must match it. In a compiled build
+/// it is only the define: a compiled build resolves packages through
+/// whatever `.dart_tool/package_config.json` sits above it now, not the
+/// source it was compiled from, so it never measures.
+library;
+
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:is_content_id/is_content_id.dart';
+
+/// A folder of a package whose `.dart` files a code hash covers, and the
+/// prefix each file's path is listed under.
+final class CodeFolder {
+  const CodeFolder._(this.package, this.folder, this.prefix);
+
+  /// [package]'s `lib/`, each path listed as `<package>/<path under lib>`.
+  factory CodeFolder.lib(String package) =>
+      CodeFolder._(_checkedPackage(package), 'lib', package);
+
+  /// [folder] of [package], a path from the package's root such as `bin`,
+  /// each file listed as `<package>/<folder>/<path under it>`.
+  factory CodeFolder.under(String package, String folder) {
+    if (!_relativeFolder.hasMatch(folder)) {
+      throw ArgumentError.value(folder, 'folder', 'not a relative folder');
+    }
+    return CodeFolder._(_checkedPackage(package), folder, '$package/$folder');
+  }
+
+  final String package;
+
+  /// From the package's root.
+  final String folder;
+
+  /// What each file's path under [folder] is listed after, with a `/`.
+  final String prefix;
+
+  static String _checkedPackage(String package) =>
+      _packageName.hasMatch(package)
+      ? package
+      : throw ArgumentError.value(package, 'package', 'not a package name');
+
+  static final _packageName = RegExp(r'^[a-z_][a-z0-9_]*$');
+
+  /// Names joined by `/`, none of them `.` or `..`.
+  static final _relativeFolder = RegExp(
+    r'^(?!\.\.?(?:/|$))[A-Za-z0-9_.-]+(?:/(?!\.\.?(?:/|$))[A-Za-z0-9_.-]+)*$',
+  );
+}
+
+/// True in an ahead-of-time build, such as `dart compile exe`.
+const _compiled = bool.fromEnvironment('dart.vm.product');
+
+/// The code hash of [folders] that a program names itself by. [built] is
+/// the value of the define named [define], read by the caller as
+/// `const String.fromEnvironment(define)`, since only the program being
+/// compiled can read its defines.
+///
+/// In a compiled build: the define's hash, or null without one. Run from
+/// source: the [measuredCodeHash], or null when it cannot be measured.
+/// Throws a [StateError] when the define is not a code hash, or, run from
+/// source, is not the measured one.
+FileSetId? codeHash({
+  required List<CodeFolder> folders,
+  required String define,
+  required String built,
+}) {
+  final given = built.isEmpty ? null : FileSetId.parse(built);
+  if (built.isNotEmpty && given == null) {
+    throw StateError('built with -D$define=$built, which is not a code hash.');
+  }
+  if (_compiled) return given;
+  final measured = measuredCodeHash(folders);
+  if (given != null && measured != null && given != measured) {
+    throw StateError(
+      'built with -D$define=$built, but this code hashes to '
+      '${measured.hex}; build with -D$define=${measured.hex}.',
+    );
+  }
+  return measured;
+}
+
+/// The hash of the `.dart` files in [folders] on disk now. Null when it
+/// cannot be computed the way `find` and `shasum` would: a package or
+/// folder is not on disk, a folder holds a link, which they would walk
+/// differently, or a file's name is one `shasum` would print differently
+/// from how it is written ([ListedPath.parse]).
+FileSetId? measuredCodeHash(List<CodeFolder> folders) {
+  final files = <ListedPath, ObjectId>{};
+  for (final f in folders) {
+    if (!_listFolder(f, files)) return null;
+  }
+  return FileSetId.of(files);
+}
+
+/// Adds the `.dart` files of [folder] to [files]. False when they cannot
+/// be listed the way the README's command lists them.
+bool _listFolder(CodeFolder folder, Map<ListedPath, ObjectId> files) {
+  final entry = Isolate.resolvePackageUriSync(
+    Uri.parse('package:${folder.package}/${folder.package}.dart'),
+  );
+  if (entry == null || !entry.isScheme('file')) return false;
+  final dir = '${File.fromUri(entry).parent.parent.path}/${folder.folder}';
+  final List<FileSystemEntity> listed;
+  try {
+    listed = Directory(dir).listSync(recursive: true, followLinks: false);
+  } on FileSystemException {
+    return false;
+  }
+  for (final f in listed) {
+    if (f is Link) return false;
+    if (f is! File || !f.path.endsWith('.dart')) continue;
+    final path = ListedPath.parse(
+      '${folder.prefix}/${f.path.substring(dir.length + 1).replaceAll(Platform.pathSeparator, '/')}',
+    );
+    if (path == null) return false;
+    files[path] = ObjectId.of(f.readAsBytesSync());
+  }
+  return true;
+}

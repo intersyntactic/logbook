@@ -62,8 +62,10 @@
 /// the logbook is read ([Logbook.approved]), never written into the entry.
 /// The logbook reads that file and never writes it.
 ///
-/// It imports `dart:convert`, `dart:io`, `dart:isolate`, `dart:typed_data`
-/// and `is_logbook_format`, which holds the entry's bytes ([LogbookEntry],
+/// It imports `dart:convert`, `dart:io`, `dart:typed_data`, this package's
+/// `code_hash.dart`, which works out a code hash for any program
+/// ([codeHash], [CodeFolder]) and is exported for programs that name their
+/// own code the same way, and `is_logbook_format`, which holds the entry's bytes ([LogbookEntry],
 /// [EntryHash]) and re-exports `is_content_id`, which holds the sha256 every
 /// name is made with, [ObjectId] and [FileSetId]. An import added here
 /// changes the hash like any other edit, so the person sees it.
@@ -78,12 +80,16 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:is_logbook_format/is_logbook_format.dart';
 
+import 'code_hash.dart' as code_hash;
+import 'code_hash.dart' show CodeFolder, measuredCodeHash;
+
 export 'package:is_logbook_format/is_logbook_format.dart' hide Kind;
+
+export 'code_hash.dart';
 
 /// What [Logbook.check] found.
 sealed class LogbookCheck {
@@ -167,8 +173,16 @@ final class Logbook {
 
   static const _built = String.fromEnvironment(builtDefine);
 
-  /// True in an ahead-of-time build, such as `dart compile exe`.
-  static const _compiled = bool.fromEnvironment('dart.vm.product');
+  /// The folders this package's code hash covers.
+  static final _ownFolders = [
+    for (final package in const [
+      'is_content_id',
+      'is_logbook',
+      'is_logbook_format',
+      'is_unix_socket_user_check',
+    ])
+      CodeFolder.lib(package),
+  ];
 
   /// This logbook's claim on [dir], deleted by [close], and the lock on it
   /// that tells this process is alive.
@@ -188,25 +202,11 @@ final class Logbook {
   /// resolved when it opens, so the logbook stays where it is when the
   /// working directory moves.
   static Logbook? open(Directory dir) {
-    final built = _built.isEmpty ? null : FileSetId.parse(_built);
-    if (_built.isNotEmpty && built == null) {
-      throw StateError(
-        'built with -D$builtDefine=$_built, which is not a code hash; build '
-        r'with $(dart run is_logbook:code_hash).',
-      );
-    }
-    // A compiled build resolves packages from whatever package_config.json
-    // is above it now, not the source it was compiled from, so it never
-    // measures.
-    final measured = _compiled ? null : ownHash();
-    if (built != null && measured != null && built != measured) {
-      throw StateError(
-        'built with -D$builtDefine=$_built, but this code hashes to '
-        '${measured.hex}; build with '
-        r'$(dart run is_logbook:code_hash).',
-      );
-    }
-    final codeHash = measured ?? built;
+    final codeHash = code_hash.codeHash(
+      folders: _ownFolders,
+      define: builtDefine,
+      built: _built,
+    );
     if (codeHash == null) return null;
     dir = dir.absolute;
     dir.createSync(recursive: true);
@@ -274,50 +274,9 @@ final class Logbook {
 
   /// The hash of this package's `lib/`, `is_content_id`'s,
   /// `is_logbook_format`'s and `is_unix_socket_user_check`'s, as the library
-  /// comment computes it. Null when it cannot be computed exactly that way:
-  /// the source is not on disk, as in a compiled build; a `lib/` holds a
-  /// link, which `find` and this code would walk differently; or a file's
-  /// name is one `shasum` would print differently from how it is written
-  /// ([ListedPath.parse]).
-  static FileSetId? ownHash() {
-    final files = <ListedPath, ObjectId>{};
-    for (final package in const [
-      'is_content_id',
-      'is_logbook',
-      'is_logbook_format',
-      'is_unix_socket_user_check',
-    ]) {
-      if (!_listLib(package, files)) return null;
-    }
-    return FileSetId.of(files);
-  }
-
-  /// Adds the `.dart` files of [package]'s `lib/` to [files], each path
-  /// under the package's name. False when they cannot be listed the way the
-  /// library comment's command lists them.
-  static bool _listLib(String package, Map<ListedPath, ObjectId> files) {
-    final entry = Isolate.resolvePackageUriSync(
-      Uri.parse('package:$package/$package.dart'),
-    );
-    if (entry == null || !entry.isScheme('file')) return false;
-    final lib = File.fromUri(entry).parent.path;
-    final List<FileSystemEntity> listed;
-    try {
-      listed = Directory(lib).listSync(recursive: true, followLinks: false);
-    } on FileSystemException {
-      return false;
-    }
-    for (final f in listed) {
-      if (f is Link) return false;
-      if (f is! File || !f.path.endsWith('.dart')) continue;
-      final path = ListedPath.parse(
-        '$package/${f.path.substring(lib.length + 1).replaceAll(Platform.pathSeparator, '/')}',
-      );
-      if (path == null) return false;
-      files[path] = ObjectId.of(f.readAsBytesSync());
-    }
-    return true;
-  }
+  /// comment computes it, from the source on disk now
+  /// ([measuredCodeHash], which says when it is null).
+  static FileSetId? ownHash() => measuredCodeHash(_ownFolders);
 
   /// The code hashes the person has approved: the first word of each line
   /// of `approved`, so the line `shasum` prints (`<hash>  -`) goes in as it

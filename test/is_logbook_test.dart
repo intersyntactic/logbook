@@ -187,7 +187,11 @@ void main() {
 
     test('from source, refuses a define that is not this code', () {
       final other = ObjectId.of(bytesOf('other code')).hex;
-      for (final wrong in ['-Dis_logbook.code=$other', '-Dis_logbook.code=x']) {
+      final own = Logbook.ownHash()!.hex;
+      for (final (wrong, says) in [
+        ('-Dis_logbook.code=$other', 'build with -Dis_logbook.code=$own'),
+        ('-Dis_logbook.code=x', 'not a code hash'),
+      ]) {
         final r = Process.runSync('dart', [
           'run',
           wrong,
@@ -195,7 +199,7 @@ void main() {
           dir.path,
         ]);
         expect(r.exitCode, isNot(0), reason: wrong);
-        expect(r.stderr, contains('is_logbook:code_hash'), reason: wrong);
+        expect(r.stderr, contains(says), reason: wrong);
       }
     }, timeout: const Timeout(Duration(minutes: 1)));
   });
