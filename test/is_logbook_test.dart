@@ -117,9 +117,10 @@ void main() {
     late Directory build;
     late String define;
 
-    /// test/open_compiled.dart compiled with [args], run on [dir].
-    String runCompiled(List<String> args, String name) {
-      final exe = '${build.path}/$name';
+    /// test/open_compiled.dart compiled with [args] into [into], or [build],
+    /// run on [dir].
+    String runCompiled(List<String> args, String name, {Directory? into}) {
+      final exe = '${(into ?? build).path}/$name';
       final c = Process.runSync('dart', [
         'compile',
         'exe',
@@ -153,6 +154,35 @@ void main() {
 
     test('without it, does not open', () {
       expect(runCompiled([], 'without'), 'null');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    /// A folder in [build] whose `.dart_tool/package_config.json` is this
+    /// package's, with `is_logbook`'s root replaced by [root]. A compiled
+    /// build in it resolves packages through that file.
+    Directory placedUnder(String name, String root) {
+      final placed = Directory('${build.path}/$name')
+        ..createSync(recursive: true);
+      final config = File('.dart_tool/package_config.json')
+          .readAsStringSync()
+          .replaceFirstMapped(
+            RegExp(r'("name": "is_logbook",\s*"rootUri": )"[^"]*"'),
+            (m) => '${m[1]}"$root"',
+          );
+      expect(config, contains('"rootUri": "$root"'));
+      File('${placed.path}/.dart_tool/package_config.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(config);
+      return placed;
+    }
+
+    test('given the define, opens where the package source is gone', () {
+      final gone = placedUnder('gone', '${build.uri}missing/');
+      expect(runCompiled([define], 'with', into: gone), Logbook.ownHash()!.hex);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('without it, does not open even beside the package source', () {
+      final beside = placedUnder('beside', Directory.current.uri.toString());
+      expect(runCompiled([], 'without', into: beside), 'null');
     }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('from source, refuses a define that is not this code', () {

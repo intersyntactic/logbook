@@ -116,8 +116,9 @@ whether its own hash is there: `code <hash> approved`, or
 `Logbook.open` returns null when the logbook cannot compute its hash the way
 that command does: when `lib/` holds a link or a file name `shasum` would
 print differently, or in a compiled build not given the hash. A logbook that
-cannot name its code writes nothing. Give a compiled build its hash when you
-compile it:
+cannot name its code writes nothing. A compiled build never hashes the source
+it finds on disk, which need not be what it was compiled from, so give it its
+hash when you compile it:
 
     dart compile exe $(dart run is_logbook:code_hash) bin/main.dart
 

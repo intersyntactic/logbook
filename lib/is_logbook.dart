@@ -50,8 +50,8 @@
 /// service lets write: a new version of any of them changes the hash, so
 /// the person sees it, whichever version an app resolves.
 ///
-/// A compiled build has no `lib/` to hash, so it is given the hash when it
-/// is compiled, by `dart run is_logbook:code_hash`, from the source the
+/// A compiled build has no `lib/` of its own to hash, and never hashes one
+/// it finds on disk, so it is given the hash when it is compiled, by `dart run is_logbook:code_hash`, from the source the
 /// compiler reads (the README gives the build line). The binary cannot prove that hash is its own: whoever builds it chooses
 /// what goes in, as whoever edits `lib/` chooses what [Logbook.ownHash]
 /// returns. What it rules out is the mistake: a build without it does not
@@ -167,6 +167,9 @@ final class Logbook {
 
   static const _built = String.fromEnvironment(builtDefine);
 
+  /// True in an ahead-of-time build, such as `dart compile exe`.
+  static const _compiled = bool.fromEnvironment('dart.vm.product');
+
   /// This logbook's claim on [dir], deleted by [close], and the lock on it
   /// that tells this process is alive.
   final File _writer;
@@ -186,12 +189,20 @@ final class Logbook {
   /// working directory moves.
   static Logbook? open(Directory dir) {
     final built = _built.isEmpty ? null : FileSetId.parse(_built);
-    final measured = ownHash();
-    if ((_built.isNotEmpty && built == null) ||
-        (built != null && measured != null && built != measured)) {
+    if (_built.isNotEmpty && built == null) {
+      throw StateError(
+        'built with -D$builtDefine=$_built, which is not a code hash; build '
+        r'with $(dart run is_logbook:code_hash).',
+      );
+    }
+    // A compiled build resolves packages from whatever package_config.json
+    // is above it now, not the source it was compiled from, so it never
+    // measures.
+    final measured = _compiled ? null : ownHash();
+    if (built != null && measured != null && built != measured) {
       throw StateError(
         'built with -D$builtDefine=$_built, but this code hashes to '
-        '${measured?.hex ?? 'nothing'}; build with '
+        '${measured.hex}; build with '
         r'$(dart run is_logbook:code_hash).',
       );
     }
@@ -290,9 +301,13 @@ final class Logbook {
     );
     if (entry == null || !entry.isScheme('file')) return false;
     final lib = File.fromUri(entry).parent.path;
-    for (final f in Directory(
-      lib,
-    ).listSync(recursive: true, followLinks: false)) {
+    final List<FileSystemEntity> listed;
+    try {
+      listed = Directory(lib).listSync(recursive: true, followLinks: false);
+    } on FileSystemException {
+      return false;
+    }
+    for (final f in listed) {
       if (f is Link) return false;
       if (f is! File || !f.path.endsWith('.dart')) continue;
       final path = ListedPath.parse(
