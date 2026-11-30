@@ -1540,6 +1540,30 @@ void main() {
         );
       });
 
+      test('get sends the 96 bytes only to a reader that sees every entry, '
+          'since they name the entry before in the whole logbook', () async {
+        Future<String> lastWord(int as, String id) async {
+          user = as;
+          final s = await Socket.connect(
+            InternetAddress(readSocket.path, type: InternetAddressType.unix),
+            0,
+          );
+          s.add(bytesOf('get $id\n'));
+          final all = BytesBuilder();
+          await s.forEach(all.add).timeout(const Duration(seconds: 5));
+          s.destroy();
+          final bytes = all.takeBytes();
+          return utf8
+              .decode(bytes.sublist(0, bytes.indexOf(0x0a)))
+              .split(' ')
+              .last;
+        }
+
+        expect(await lastWord(5002, t), '-');
+        await startReading('5001 turn witnessed\nreads: 5002 *\n');
+        expect(await lastWord(5002, t), hasLength(192));
+      });
+
       test('tip of an entry whose bytes are lost is that entry', () async {
         File('${dir.path}/objects/${t.substring(0, 2)}/${t.substring(2)}')
             .deleteSync();
@@ -1613,8 +1637,8 @@ void main() {
         expect(((await readAs(5020, 'get $t1'))! as Frame).hash, t1);
       });
 
-      test('a suit with a reads: line is refused a kind the line does not '
-          'give it, rather than sent less', () async {
+      test('a suit with a reads: line reads by that line alone: refused the '
+          'kind on subscribe, and not sent it by get or tip either', () async {
         await startReading(
           '5001 users-assigned-to-trajectory turn\n'
           '5010 turn\n5011 turn\nreads: 5020 started\n',
@@ -1623,6 +1647,8 @@ void main() {
           await readAs(5020, 'subscribe turn from start'),
           'refused not-granted turn',
         );
+        expect(await readAs(5020, 'get $t1'), 'none $t1');
+        expect(await readAs(5020, 'tip $t1'), 'refused unknown $t1');
       });
 
       test("a sender is not told the tip of a trajectory's chain it may not "

@@ -957,16 +957,19 @@ extension on LogbookService {
       '${header?.previous?.hex ?? '-'} ${bytes.length} '
       '${_trajectoryOf[_chainOf[entry]]?.id.hex ?? '-'}';
 
-  /// Whether [user] may see [entry]: an entry of a kind a `reads:` line
-  /// gives it, or one on a chain of a trajectory it is the loop user or suit
-  /// of. Every answer on the read socket goes through this, and an entry
-  /// [user] may not see is answered as one the logbook does not hold.
+  /// Whether [user] may see [entry]. A user with a `reads:` line sees the
+  /// kinds it gives, on every trajectory, and nothing else; a user with none
+  /// sees the chains of the trajectories it is the loop user or suit of. The
+  /// two never mix, so every request is answered by one rule. Every answer
+  /// on the read socket goes through this, and an entry [user] may not see is
+  /// answered as one the logbook does not hold.
   bool _visible(UserId user, ObjectId entry) {
-    final kind = switch (_at[entry]) {
-      final at? => _order[at].header.kind,
-      null => null,
-    };
-    if (_senders._reads[user]?.covers(kind) ?? false) return true;
+    if (_senders._reads[user] case final read?) {
+      return read.covers(switch (_at[entry]) {
+        final at? => _order[at].header.kind,
+        null => null,
+      });
+    }
     return switch (_trajectoryOf[_chainOf[entry]]) {
       final trajectory? =>
         trajectory.loopUser == user || trajectory.suit == user,
@@ -984,8 +987,11 @@ extension on LogbookService {
 
   /// The last entry on the chain [start] begins that [user] may see; null
   /// when there is none. A reader's tip, so an entry it may not see joining
-  /// the chain changes nothing it is told.
+  /// the chain changes nothing it is told. The chain's tip itself when
+  /// [user] may see it, without looking further.
   ObjectId? _visibleTip(UserId user, ObjectId start) {
+    final tip = _tipOf[start]!;
+    if (_visible(user, tip)) return tip;
     for (var at = _order.length - 1; at >= 0; at--) {
       final entry = _order[at].entry;
       if (_chainOf[entry] == start && _visible(user, entry)) return entry;
@@ -997,7 +1003,7 @@ extension on LogbookService {
   /// it may. A user with a `reads:` line is refused a kind that line does not
   /// give it, rather than sent less than it asked for. A user with none, but
   /// assigned to a trajectory, may ask for any kind and is sent what is on
-  /// its trajectories. Any other user is refused.
+  /// its trajectories. Any other user is refused. As [_visible] decides.
   String? _notGranted(UserId user, Set<Kind>? kinds) {
     final read = _senders._reads[user];
     if (read == null &&
@@ -1068,9 +1074,10 @@ extension on LogbookService {
   }
 
   /// Sends [entry] as `subscribe` does, with the 96 bytes that record it in
-  /// hex after the trajectory. The bytes alone prove themselves: they hash to
-  /// [entry]. The 96 bytes name [entry] as their object, for a reader that
-  /// also checks the logbook's chain. An entry with
+  /// hex after the trajectory, or `-` for a reader that may not see every
+  /// entry. The bytes alone prove themselves: they hash to [entry]. The 96
+  /// bytes name [entry] as their object, for a reader that also checks the
+  /// logbook's chain. An entry with
   /// no header has `-` for its kind, which no kind can be. Otherwise one
   /// line: `none` when the logbook holds no such entry, `unreadable` when
   /// it does but its object is `missing` or `corrupt`, `failed` when the
@@ -1095,7 +1102,11 @@ extension on LogbookService {
     }
     if (bytes == null) return answer('unreadable ${entry.hex} missing');
     final header = _Header.parse(bytes);
-    final hex = raw.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    // The 96 bytes name the entry before this one in the whole logbook, so
+    // only a reader that may see every entry is sent them.
+    final hex = _senders._reads[user] is _EveryKind
+        ? raw.map((b) => b.toRadixString(16).padLeft(2, '0')).join()
+        : '-';
     socket
       ..add(utf8.encode('${_entryLine(entry, header, bytes)} $hex\n'))
       ..add(bytes)

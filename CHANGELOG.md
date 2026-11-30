@@ -13,8 +13,12 @@
   `none`, `tip` and `subscribe … from` say `refused unknown`. `caught-up`
   and `tip` name the last entry the reader may see, not the logbook's head
   or the chain's tip, so an entry it may not see changes nothing it is told.
+- `get` sends the 96 bytes that record an entry only to a reader whose
+  `reads:` line is `*`, and `-` to any other: they name the entry before it
+  in the whole logbook.
 - A user with a `reads:` line is refused a kind that line does not give it,
-  even when it is also assigned to a trajectory.
+  even when it is also assigned to a trajectory: a `reads:` line replaces
+  the trajectory grant on every request.
 - A user the kernel cannot name is refused on the read socket
   (`refused user unknown: <why>`).
 - The write socket refuses an entry on a trajectory's chain its sender may
@@ -23,7 +27,7 @@
 - Rolling back to 0.6 needs the `reads:` lines taken out of the table: 0.6
   does not start with them.
 - **The code hash changes**:
-  `0b59420e4d138c0ac9852a8ca4b82c4120f1126d0a998aa9dcded5cf3e67f8ec`.
+  `f90ce512d1e3e6b7d2868d4c120c0630035524755d1896f853a724b37815b39a`.
 
 ## 0.6.2
 

@@ -339,7 +339,9 @@ it. A reader sends one line:
   is its tip.
 - `get <entry>`: that entry, as `subscribe` sends it, with one more word
   after the trajectory: the 96 bytes that record it, in hex, whose bytes 64–95
-  are `<entry>`, for a reader that also checks the logbook's chain. The
+  are `<entry>`, for a reader that also checks the logbook's chain. They
+  name the entry before this one in the whole logbook, so a reader whose
+  `reads:` line is not `*` gets `-` instead. The
   bytes prove themselves: their sha256 is `<entry>`. An entry written
   without a header comes with `-` for
   its kind and its previous. Otherwise one line: `none <entry>` when the logbook
@@ -377,10 +379,12 @@ user may not see is answered as one the logbook does not hold: `get` says
 and `tip` name the last entry it may see, so an entry it may not see
 changes nothing it is told. A user with a `reads:` line is refused a kind
 that line does not give it (`refused not-granted <kind>`, or
-`not-granted *`) rather than quietly sent less than it asked for, even when
-it is also assigned to a trajectory. A user with no `reads:` line but
-assigned to a trajectory may subscribe to any kinds and is sent those on its
-trajectories. Any other user is refused.
+`not-granted *`) rather than quietly sent less than it asked for. The two
+grants never mix: a user with a `reads:` line reads by that line alone, on
+`subscribe`, `get` and `tip`, even when it is also assigned to a trajectory.
+A user with no `reads:` line but assigned to a trajectory may subscribe to
+any kinds and is sent those on its trajectories, including trajectories
+since closed. Any other user is refused.
 
 The write socket refuses an entry on a chain its sender may not extend
 (`not-owner`, `mission-ended`, `trajectory-closed`) before it would name
