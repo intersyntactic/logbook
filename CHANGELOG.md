@@ -11,9 +11,19 @@
   0.6 logbook needs a `reads:` line before this one is deployed.
 - An entry the reader may not see is answered as one not held: `get` says
   `none`, `tip` and `subscribe … from` say `refused unknown`. `caught-up`
-  names the last entry the reader may see, not the logbook's head.
+  and `tip` name the last entry the reader may see, not the logbook's head
+  or the chain's tip, so an entry it may not see changes nothing it is told.
+- A user with a `reads:` line is refused a kind that line does not give it,
+  even when it is also assigned to a trajectory.
 - A user the kernel cannot name is refused on the read socket
   (`refused user unknown: <why>`).
+- The write socket refuses an entry on a trajectory's chain its sender may
+  not extend before naming that chain's tip, where it used to answer
+  `refused not-tip <tip>` first.
+- Rolling back to 0.6 needs the `reads:` lines taken out of the table: 0.6
+  does not start with them.
+- **The code hash changes**:
+  `699afd4b833a06718ff29b0a0df1326e31b3b6a42b10764eb1b24c7b770e5495`.
 
 ## 0.6.2
 

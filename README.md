@@ -334,7 +334,9 @@ it. A reader sends one line:
   without walking `previous` links, and needs only the kinds it uses. An
   entry that names its trajectory only in its contents (an outcome, an
   admission) has `-`.
-- `tip <entry>`: answered `tip <id>`, the tip of that entry's chain.
+- `tip <entry>`: answered `tip <id>`, the last entry on that entry's chain
+  the reader may see (below), which for a reader that sees the whole chain
+  is its tip.
 - `get <entry>`: that entry, as `subscribe` sends it, with one more word
   after the trajectory: the 96 bytes that record it, in hex, whose bytes 64–95
   are `<entry>`, for a reader that also checks the logbook's chain. The
@@ -356,7 +358,8 @@ sender's, and a user the kernel cannot name is refused
 (`refused user unknown: <why>`). A user may see an entry when either:
 
 - a `reads:` line in the sender table gives it the entry's kind, on every
-  trajectory. `*` alone gives every kind, including entries with no header:
+  trajectory. Any kind the logbook holds can be given, `started` among them;
+  `*` alone gives every kind, including entries with no header:
 
       reads: airlock event-admitted-to-mission users-assigned-to-trajectory
       reads: backup *
@@ -369,11 +372,22 @@ sender's, and a user the kernel cannot name is refused
 Everything the read socket answers goes through that one rule. An entry a
 user may not see is answered as one the logbook does not hold: `get` says
 `none`, `tip` and `subscribe … from` say `refused unknown`, and `caught-up`
-names the last entry it may see. A user assigned to a trajectory may
-subscribe to any kinds and is sent those on its trajectories. Any other
-user is refused a kind no `reads:` line gives it (`refused not-granted
-<kind>`, or `not-granted *`) rather than quietly sent less than it asked
-for. The `started` entry holds the `reads:` lines with the rest of the
+and `tip` name the last entry it may see, so an entry it may not see
+changes nothing it is told. A user with a `reads:` line is refused a kind
+that line does not give it (`refused not-granted <kind>`, or
+`not-granted *`) rather than quietly sent less than it asked for, even when
+it is also assigned to a trajectory. A user with no `reads:` line but
+assigned to a trajectory may subscribe to any kinds and is sent those on its
+trajectories. Any other user is refused.
+
+The write socket refuses an entry on a chain its sender may not extend
+(`not-owner`, `mission-ended`, `trajectory-closed`) before it would name
+that chain's tip, so `refused not-tip <id>` only ever names a tip the
+sender could write after.
+
+Rolling back to a release before 0.7 needs the `reads:` lines taken out of
+the table too: an older release reads `reads:` as a user, finds none, and
+does not start. The `started` entry holds the `reads:` lines with the rest of the
 table, so the logbook shows who could read what, and when.
 
 What this does not hide: an entry's previous, which is in its bytes, can
@@ -399,5 +413,5 @@ and append past the service.
 
 The service also imports
 [`is_unix_socket_user_check`](https://pub.dev/packages/is_unix_socket_user_check),
-which reads who is on the other end of its socket. It decides who may
-write, so its code is in the code hash too.
+which reads who is on the other end of its sockets. It decides who may
+write and who may read, so its code is in the code hash too.

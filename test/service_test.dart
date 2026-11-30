@@ -1483,6 +1483,56 @@ void main() {
         expect(await readAs(5002, 'tip $w'), 'refused unknown $w');
       });
 
+      test('answers tip as the last entry on the chain it may see, so an '
+          'entry it may not see joining the chain changes nothing', () async {
+        ok(await sendAs(5001, 'witnessed\n$t\nhidden'));
+        expect(await readAs(5002, 'tip $t'), 'tip $t');
+        final t2 = ok(await sendAs(5001, 'turn\n-\nnext'));
+        expect(await readAs(5002, 'tip $t2'), 'tip $t2');
+      });
+
+      test('a reads: line can give started alone', () async {
+        await startReading('5001 turn\nreads: 5002 started\n');
+        final got = await subscribeAs(5002, 'subscribe started from start');
+        expect(
+          got.whereType<Frame>().map((f) => f.kind),
+          everyElement('started'),
+        );
+        expect(got.whereType<Frame>(), isNotEmpty);
+        expect(
+          await readAs(5002, 'subscribe turn from start'),
+          'refused not-granted turn',
+        );
+      });
+
+      test('a reads: line that is not one stops the table', () {
+        for (final (bad, why) in [
+          ('reads:\n', 'has no kinds'),
+          ('reads: 5002\n', 'reads no kinds'),
+          ('reads: 5002 * turn\n', '* reads every kind, alone'),
+          ('reads: 5002 not/a/kind\n', 'is not a kind'),
+          ('reads: nobody-here turn\n', 'no user nobody-here'),
+        ]) {
+          expect(
+            () => SenderTable.parse(
+              bytesOf(bad),
+              uidOf: (name) => switch (int.tryParse(name)) {
+                final n? => UserId.parse(n),
+                null => null,
+              },
+            ),
+            throwsA(
+              isA<FormatException>().having(
+                (e) => e.message,
+                'message',
+                contains(why),
+              ),
+            ),
+            reason: bad,
+          );
+        }
+      });
+
       test('refuses to start after an entry it may not see', () async {
         expect(
           await readAs(5002, 'subscribe turn from $w'),
@@ -1552,6 +1602,24 @@ void main() {
         expect(await readAs(5020, 'get $t2'), 'none $t2');
         expect(await readAs(5020, 'get $unowned'), 'none $unowned');
         expect(((await readAs(5020, 'get $t1'))! as Frame).hash, t1);
+      });
+
+      test('a suit with a reads: line is refused a kind the line does not '
+          'give it, rather than sent less', () async {
+        await startReading(
+          '5001 users-assigned-to-trajectory turn\n'
+          '5010 turn\n5011 turn\nreads: 5020 started\n',
+        );
+        expect(
+          await readAs(5020, 'subscribe turn from start'),
+          'refused not-granted turn',
+        );
+      });
+
+      test("a sender is not told the tip of a trajectory's chain it may not "
+          'extend', () async {
+        // 5011 may send turn, but t1's chain is 5010's.
+        expect(await sendAs(5011, 'turn\n$a1\nstale'), 'refused not-owner');
       });
 
       test('a suit is sent entries added to its trajectory after it '

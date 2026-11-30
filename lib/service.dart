@@ -220,7 +220,8 @@ sealed class _KindsRead {
     }
     final kinds = <Kind>{};
     for (final word in words) {
-      final kind = Kind.parse(word);
+      // Every kind the logbook holds can be read, `started` among them.
+      final kind = Kind.read(word);
       if (kind == null) {
         throw FormatException('line $line: $word is not a kind');
       }
@@ -652,18 +653,22 @@ final class LogbookService {
 
   /// Why [header], sent by [user], breaks a trajectory's ownership; null when it
   /// does not. Called after the tip check, so a previous entry is a tip.
+  /// Why [user] may not extend a chain [trajectory] owns; null when it may,
+  /// or no trajectory owns it.
+  String? _owned(UserId user, _Trajectory? trajectory) => switch (trajectory) {
+    null => null,
+    _ when _endedMissions.contains(trajectory.mission) =>
+      'mission-ended ${trajectory.mission.hex}',
+    _ when _closedTrajectories.contains(trajectory.id) =>
+      'trajectory-closed ${trajectory.id.hex}',
+    _ when trajectory.loopUser != user => 'not-owner',
+    _ => null,
+  };
+
   String? _ownership(UserId user, _Header header, Uint8List request) {
     final body = _bodyOf(request);
     final kind = header.kind;
-    String? owned(_Trajectory? trajectory) => switch (trajectory) {
-      null => null,
-      _ when _endedMissions.contains(trajectory.mission) =>
-        'mission-ended ${trajectory.mission.hex}',
-      _ when _closedTrajectories.contains(trajectory.id) =>
-        'trajectory-closed ${trajectory.id.hex}',
-      _ when trajectory.loopUser != user => 'not-owner',
-      _ => null,
-    };
+    String? owned(_Trajectory? trajectory) => _owned(user, trajectory);
 
     final ownership = OwnershipKind.of(kind);
     final unreadableBody = switch (ownership) {
@@ -804,6 +809,11 @@ final class LogbookService {
       final start = _chainOf[previous];
       if (start == null) return 'refused unknown ${previous.hex}';
       if (_tipOf[start] != previous) {
+        // A chain the sender may not extend is refused before its tip is
+        // named, so the answer tells a sender only tips it could write after.
+        if (_owned(user, _trajectoryOf[start]) case final why?) {
+          return 'refused $why';
+        }
         return 'refused not-tip ${_tipOf[start]!.hex}';
       }
     }
@@ -964,15 +974,28 @@ extension on LogbookService {
     return null;
   }
 
+  /// The last entry on the chain [start] begins that [user] may see; null
+  /// when there is none. A reader's tip, so an entry it may not see joining
+  /// the chain changes nothing it is told.
+  ObjectId? _visibleTip(UserId user, ObjectId start) {
+    for (var at = _order.length - 1; at >= 0; at--) {
+      final entry = _order[at].entry;
+      if (_chainOf[entry] == start && _visible(user, entry)) return entry;
+    }
+    return null;
+  }
+
   /// Why [user] may not subscribe to [kinds] (null for every kind); null when
-  /// it may. A user assigned to a trajectory may ask for any kind, and is
-  /// sent what is on its trajectories; any other user is refused a kind no
-  /// `reads:` line gives it, rather than sent less than it asked for.
+  /// it may. A user with a `reads:` line is refused a kind that line does not
+  /// give it, rather than sent less than it asked for. A user with none, but
+  /// assigned to a trajectory, may ask for any kind and is sent what is on
+  /// its trajectories. Any other user is refused.
   String? _notGranted(UserId user, Set<Kind>? kinds) {
-    if (_trajectories.values.any((t) => t.loopUser == user || t.suit == user)) {
+    final read = _senders._reads[user];
+    if (read == null &&
+        _trajectories.values.any((t) => t.loopUser == user || t.suit == user)) {
       return null;
     }
-    final read = _senders._reads[user];
     if (kinds == null) {
       return read is _EveryKind ? null : 'not-granted *';
     }
@@ -1008,8 +1031,8 @@ extension on LogbookService {
         if (start == null || !_visible(user, entry)) {
           return refuse('unknown $hex');
         }
-        final tip = _tipOf[start]!;
-        if (!_visible(user, tip)) return refuse('unknown $hex');
+        // [entry] is visible, so the chain has a visible tip.
+        final tip = _visibleTip(user, start)!;
         socket.add(utf8.encode('tip ${tip.hex}\n'));
         socket.close();
       case ['subscribe', final kinds, 'from', final after]:
