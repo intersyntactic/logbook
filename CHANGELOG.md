@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.6.2
+
+- **The code-hash rule is public**, so a program that names its own code
+  the way the logbook does can use the rule instead of copying it.
+  `package:is_logbook/code_hash.dart`, exported by `is_logbook.dart`, has:
+  - `CodeFolder`, a folder whose `.dart` files a hash covers.
+    `CodeFolder.lib(package)` lists each path as `<package>/<path under
+    lib>`, the way the logbook's own hash does. `CodeFolder.under(package,
+    folder)` lists each path as `<package>/<folder>/<path>`, for example
+    `bin` and `lib` side by side. Each throws `ArgumentError` for a name
+    that isn't a package name or a relative folder.
+  - `codeHash(folders:, define:, built:)`, the 0.6.1 rule. A compiled build
+    gets the define's hash, or null without one, and never reads source. A
+    run from source gets the measured hash, or null when it can't be
+    measured, and throws `StateError` for a define that doesn't match.
+    `built` is the define's value, which the program reads itself with
+    `const String.fromEnvironment(...)`, because only the program being
+    compiled can read its defines.
+  - `measuredCodeHash(folders)`, the hash of the source on disk now. It
+    returns null, and never throws, when a package or folder isn't there.
+- `Logbook.open` and `Logbook.ownHash` are built on these, and behave as
+  in 0.6.1. The `StateError` for a define that doesn't match now names the
+  define to build with (`-Dis_logbook.code=<hash>`) instead of the
+  `is_logbook:code_hash` command.
+- **The code hash changes**:
+  `dea699ab59f1d2cb7300cf521d80f55b058b34b923f47d12820fc5f8574035c8`.
+
 ## 0.6.1
 
 - **A compiled build names its code only by the hash it was compiled

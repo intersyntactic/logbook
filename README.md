@@ -122,6 +122,25 @@ hash when you compile it:
 
     dart compile exe $(dart run is_logbook:code_hash) bin/main.dart
 
+A program that names its own code the same way can use the same rule.
+`package:is_logbook/code_hash.dart`, which `is_logbook.dart` exports, has
+`codeHash`. It takes the folders the hash covers (`CodeFolder.lib(package)`
+lists paths as `<package>/…`, and `CodeFolder.under(package, 'bin')` lists
+them as `<package>/bin/…`), the define's name, and the define's value read
+by the program itself:
+
+    const _built = String.fromEnvironment('my_tool.code');
+    final hash = codeHash(
+      folders: [CodeFolder.under('my_tool', 'bin'), CodeFolder.under('my_tool', 'lib')],
+      define: 'my_tool.code',
+      built: _built,
+    );
+
+A compiled build gets the define's hash, or null without one. A run from
+source gets the measured hash, and a define that doesn't match it throws.
+`measuredCodeHash` gives the measured hash alone, which is what a
+`code_hash` command prints.
+
 The logbook can be checked without this package too. From the logbook's
 directory, in bash:
 
