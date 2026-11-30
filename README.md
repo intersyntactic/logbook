@@ -359,15 +359,17 @@ sender's, and a user the kernel cannot name is refused
 
 - a `reads:` line in the sender table gives it the entry's kind, on every
   trajectory. Any kind the logbook holds can be given, `started` among them;
-  `*` alone gives every kind, including entries with no header:
+  `*` alone gives every kind, and lets `get` and `tip` reach entries with no
+  header or whose bytes are lost, which `subscribe` never sends:
 
       reads: airlock event-admitted-to-mission users-assigned-to-trajectory
       reads: backup *
 
 - or the entry is on a chain of a trajectory whose loop user or suit it is.
   An entry that names its trajectory only in its contents has `-` for its
-  trajectory (above), so this does not give it; a suit that needs those
-  needs a `reads:` line.
+  trajectory (above), so this does not give it; neither does a trajectory's
+  `users-assigned-uids`, which roots a chain of its own. A suit that needs
+  those needs a `reads:` line.
 
 Everything the read socket answers goes through that one rule. An entry a
 user may not see is answered as one the logbook does not hold: `get` says

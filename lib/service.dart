@@ -574,6 +574,14 @@ final class LogbookService {
       _index(entry, header);
       _link(entry, header.previous);
       _own(entry, header, bytes);
+      // A trajectory's users are found before any subscriber passes the
+      // entry that assigns them, so its suit and loop user are sent it.
+      if (_trajectoryOf[entry] case final trajectory?
+          when trajectory.assignment == entry && !trajectory.uidsRecorded) {
+        trajectory
+          ..loopUser = _uid(trajectory.names.loopUser)
+          ..suit = _uid(trajectory.names.suit);
+      }
     } else {
       // Something else wrote to the logbook since: read it all back.
       _load();
@@ -651,8 +659,6 @@ final class LogbookService {
     }
   }
 
-  /// Why [header], sent by [user], breaks a trajectory's ownership; null when it
-  /// does not. Called after the tip check, so a previous entry is a tip.
   /// Why [user] may not extend a chain [trajectory] owns; null when it may,
   /// or no trajectory owns it.
   String? _owned(UserId user, _Trajectory? trajectory) => switch (trajectory) {
@@ -665,6 +671,9 @@ final class LogbookService {
     _ => null,
   };
 
+  /// Why [header], sent by [user], breaks a trajectory's ownership; null when it
+  /// does not. Called before the tip check, so a previous entry is one the
+  /// logbook holds but not necessarily its chain's tip.
   String? _ownership(UserId user, _Header header, Uint8List request) {
     final body = _bodyOf(request);
     final kind = header.kind;
@@ -805,20 +814,19 @@ final class LogbookService {
     if (_holes.contains(entry)) return _heal(request, entry);
     if (_entries.containsKey(entry)) return 'refused duplicate ${entry.hex}';
     final previous = header.previous;
-    if (previous != null) {
-      final start = _chainOf[previous];
-      if (start == null) return 'refused unknown ${previous.hex}';
-      if (_tipOf[start] != previous) {
-        // A chain the sender may not extend is refused before its tip is
-        // named, so the answer tells a sender only tips it could write after.
-        if (_owned(user, _trajectoryOf[start]) case final why?) {
-          return 'refused $why';
-        }
-        return 'refused not-tip ${_tipOf[start]!.hex}';
-      }
+    if (previous != null && !_chainOf.containsKey(previous)) {
+      return 'refused unknown ${previous.hex}';
     }
+    // Ownership before the tip, so a sender is only ever told the tip of a
+    // chain it may extend.
     if (_ownership(user, header, request) case final why?) {
       return 'refused $why';
+    }
+    if (previous != null) {
+      final start = _chainOf[previous]!;
+      if (_tipOf[start] != previous) {
+        return 'refused not-tip ${_tipOf[start]!.hex}';
+      }
     }
     // After ownership, so a chain that is closed for good says so.
     if (previous != null) {
@@ -1031,8 +1039,9 @@ extension on LogbookService {
         if (start == null || !_visible(user, entry)) {
           return refuse('unknown $hex');
         }
-        // [entry] is visible, so the chain has a visible tip.
-        final tip = _visibleTip(user, start)!;
+        // A hole is in no order, so a chain of a hole alone has [entry] as
+        // its last visible entry.
+        final tip = _visibleTip(user, start) ?? entry;
         socket.add(utf8.encode('tip ${tip.hex}\n'));
         socket.close();
       case ['subscribe', final kinds, 'from', final after]:

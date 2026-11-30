@@ -23,7 +23,7 @@
 - Rolling back to 0.6 needs the `reads:` lines taken out of the table: 0.6
   does not start with them.
 - **The code hash changes**:
-  `699afd4b833a06718ff29b0a0df1326e31b3b6a42b10764eb1b24c7b770e5495`.
+  `0b59420e4d138c0ac9852a8ca4b82c4120f1126d0a998aa9dcded5cf3e67f8ec`.
 
 ## 0.6.2
 

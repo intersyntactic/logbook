@@ -1540,6 +1540,15 @@ void main() {
         );
       });
 
+      test('tip of an entry whose bytes are lost is that entry', () async {
+        File('${dir.path}/objects/${t.substring(0, 2)}/${t.substring(2)}')
+            .deleteSync();
+        await startReading('5001 turn witnessed\nreads: 5002 *\n');
+        expect(await readAs(5002, 'tip $t'), 'tip $t');
+        // The service is still answering.
+        expect(await readAs(5002, 'tip $w'), 'tip $w');
+      });
+
       test('* reads every kind, and the started entries', () async {
         await startReading('5001 turn witnessed\nreads: 5002 *\n');
         final got = await subscribeAs(5002, 'subscribe * from start');
@@ -1573,7 +1582,7 @@ void main() {
 
       setUp(() async {
         await startReading(
-          '5001 users-assigned-to-trajectory turn\n'
+          '5001 users-assigned-to-trajectory turn trajectory-closed\n'
           '5010 turn\n5011 turn\n',
         );
         a1 = ok(await sendAs(5001, usersAssigned(trajectory1, 5010, 5020)));
@@ -1620,6 +1629,29 @@ void main() {
           'extend', () async {
         // 5011 may send turn, but t1's chain is 5010's.
         expect(await sendAs(5011, 'turn\n$a1\nstale'), 'refused not-owner');
+        // Its owner is told the tip, to try again after it.
+        expect(await sendAs(5010, 'turn\n$a1\nstale'), 'refused not-tip $t1');
+      });
+
+      test('a suit subscribed when a new trajectory assigns it is sent the '
+          'assignment', () async {
+        user = 5020;
+        final reader = await Reader.open(
+          readSocket,
+          'subscribe users-assigned-to-trajectory from start',
+        );
+        expect(((await reader.next())! as Frame).hash, a1);
+        // The last entry it may see, of any kind.
+        expect(await reader.next(), 'caught-up $t1');
+        ok(
+          await sendAs(
+            5001,
+            'trajectory-closed\n-\n{"trajectory":"$trajectory1"}',
+          ),
+        );
+        final a3 = ok(await sendAs(5001, usersAssigned('a3' * 32, 5012, 5020)));
+        expect(((await reader.next())! as Frame).hash, a3);
+        await reader.close();
       });
 
       test('a suit is sent entries added to its trajectory after it '
