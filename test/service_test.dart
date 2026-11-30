@@ -85,10 +85,15 @@ void main() {
   late File readSocket;
   late LogbookService service;
 
-  /// A service on [dir] whose sender table is [table].
+  /// [table] with a line letting the user running the tests read every
+  /// kind, as the service's `started` entry records it.
+  String withReader(String table) => '${table}reads: $me *\n';
+
+  /// A service on [dir] whose sender table is [table], which the user running
+  /// the tests may read all of.
   Future<LogbookService> start(String table) async => LogbookService.start(
     Logbook.open(dir)!,
-    SenderTable.parse(bytesOf(table)),
+    SenderTable.parse(bytesOf(withReader(table))),
     socket,
     readSocket: readSocket,
   );
@@ -114,7 +119,10 @@ void main() {
   });
 
   test('starts with an entry holding the sender table in force', () {
-    expect(object(1), 'started\n-\n$me turn witnessed\nroot decided\n');
+    expect(
+      object(1),
+      'started\n-\n${withReader('$me turn witnessed\nroot decided\n')}',
+    );
   });
 
   test('adds what a sender may write, exactly as sent', () async {
@@ -148,7 +156,10 @@ void main() {
       }
       final first = ObjectId.of(bytesOf(object(1))).hex;
       final second = ObjectId.of(bytesOf(object(2))).hex;
-      expect(object(2), 'started\n$first\n$me turn witnessed\nroot decided\n');
+      expect(
+        object(2),
+        'started\n$first\n${withReader('$me turn witnessed\nroot decided\n')}',
+      );
       expect(object(3), startsWith('started\n$second\n'));
     });
   });
@@ -458,7 +469,7 @@ void main() {
       await service.close();
       service = await start('$me turn\n');
       final first = ObjectId.of(bytesOf(object(1))).hex;
-      expect(object(4), 'started\n$first\n$me turn\n');
+      expect(object(4), 'started\n$first\n${withReader('$me turn\n')}');
       expect(await send(socket, 'turn\n$a\nfork'), 'refused not-tip $b');
       expect(await send(socket, 'turn\n$b\nc'), startsWith('ok '));
     });
@@ -1362,6 +1373,201 @@ void main() {
         'refused kind turn for user unknown: reading the peer credentials '
         'failed: SocketException: first line second line',
       );
+    });
+  });
+
+  group('who may read', () {
+    /// The user on the other end of the next socket, as Linux's
+    /// `SO_PEERCRED` would say.
+    var user = 5001;
+
+    String ok(String answer) {
+      expect(answer, startsWith('ok '));
+      return answer.substring('ok '.length);
+    }
+
+    /// Sends [request] as [as].
+    Future<String> sendAs(int as, String request) {
+      user = as;
+      return send(socket, request);
+    }
+
+    /// The first thing the read socket answers [request] from [as].
+    Future<Object?> readAs(int as, String request) async {
+      user = as;
+      final reader = await Reader.open(readSocket, request);
+      final first = await reader.next();
+      await reader.close();
+      return first;
+    }
+
+    /// Everything the read socket sends [as] for [request] up to `caught-up`,
+    /// which ends the list.
+    Future<List<Object>> subscribeAs(int as, String request) async {
+      user = as;
+      final reader = await Reader.open(readSocket, request);
+      final got = <Object>[];
+      for (var item = await reader.next(); item != null;) {
+        got.add(item);
+        if (item is String) break;
+        item = await reader.next();
+      }
+      await reader.close();
+      return got;
+    }
+
+    String? hashOf(Object item) => item is Frame ? item.hash : null;
+
+    Future<void> startReading(String table) async {
+      await service.close();
+      service = await LogbookService.start(
+        Logbook.open(dir)!,
+        SenderTable.parse(bytesOf(table)),
+        socket,
+        readSocket: readSocket,
+        uidOf: (name) => UserId.parse(int.parse(name)),
+        socketUserReader: SocketUserReader(
+          kernel: Kernel.linux,
+          readOption: (_, _) =>
+              Uint8List(12)
+                ..buffer.asByteData().setUint32(4, user, Endian.host),
+          overflowUid: () => 65534,
+        ),
+      );
+    }
+
+    group('by kind', () {
+      late String t, w;
+
+      setUp(() async {
+        await startReading('5001 turn witnessed\nreads: 5002 turn\n');
+        t = ok(await sendAs(5001, 'turn\n-\nt'));
+        w = ok(await sendAs(5001, 'witnessed\n-\nw'));
+      });
+
+      test('sends a granted kind, and caught-up names the last entry the '
+          'reader may see, not the head', () async {
+        final got = await subscribeAs(5002, 'subscribe turn from start');
+        expect(got.map(hashOf), [t, null]);
+        expect(got.last, 'caught-up $t');
+      });
+
+      test('refuses a kind not granted, rather than sending less', () async {
+        expect(
+          await readAs(5002, 'subscribe turn,witnessed from start'),
+          'refused not-granted witnessed',
+        );
+        expect(
+          await readAs(5002, 'subscribe * from start'),
+          'refused not-granted *',
+        );
+      });
+
+      test('refuses a user no line names', () async {
+        expect(
+          await readAs(5009, 'subscribe turn from start'),
+          'refused not-granted turn',
+        );
+      });
+
+      test(
+        'answers get of an entry it may not see as one never held',
+        () async {
+          expect(((await readAs(5002, 'get $t'))! as Frame).hash, t);
+          expect(await readAs(5002, 'get $w'), 'none $w');
+        },
+      );
+
+      test('answers tip of a chain it may not see as unknown', () async {
+        expect(await readAs(5002, 'tip $t'), 'tip $t');
+        expect(await readAs(5002, 'tip $w'), 'refused unknown $w');
+      });
+
+      test('refuses to start after an entry it may not see', () async {
+        expect(
+          await readAs(5002, 'subscribe turn from $w'),
+          'refused unknown $w',
+        );
+      });
+
+      test('* reads every kind, and the started entries', () async {
+        await startReading('5001 turn witnessed\nreads: 5002 *\n');
+        final got = await subscribeAs(5002, 'subscribe * from start');
+        // The suite's own start, the start for this group, and this one.
+        expect(got.whereType<Frame>().map((f) => f.kind), [
+          'started',
+          'started',
+          'turn',
+          'witnessed',
+          'started',
+        ]);
+      });
+
+      test('refuses a user the kernel cannot name, with why', () async {
+        expect(
+          await readAs(65534, 'subscribe turn from start'),
+          'refused user unknown: the kernel reported the overflow uid 65534',
+        );
+      });
+    });
+
+    group('by trajectory', () {
+      final trajectory1 = 'a1' * 32, trajectory2 = 'a2' * 32;
+      final mission = 'b1' * 32;
+
+      String usersAssigned(String trajectory, int loop, int suit) =>
+          'users-assigned-to-trajectory\n-\n{"trajectory":"$trajectory",'
+          '"mission":"$mission","loopUser":"$loop","suit":"$suit"}';
+
+      late String a1, a2, t1, t2, unowned;
+
+      setUp(() async {
+        await startReading(
+          '5001 users-assigned-to-trajectory turn\n'
+          '5010 turn\n5011 turn\n',
+        );
+        a1 = ok(await sendAs(5001, usersAssigned(trajectory1, 5010, 5020)));
+        a2 = ok(await sendAs(5001, usersAssigned(trajectory2, 5011, 5021)));
+        t1 = ok(await sendAs(5010, 'turn\n$a1\none'));
+        t2 = ok(await sendAs(5011, 'turn\n$a2\ntwo'));
+        unowned = ok(await sendAs(5001, 'turn\n-\nnobody'));
+      });
+
+      test(
+        "a suit is sent its own trajectory's entries and no other's",
+        () async {
+          final got = await subscribeAs(5020, 'subscribe * from start');
+          expect(got.map(hashOf), [a1, t1, null]);
+          expect(got.last, 'caught-up $t1');
+        },
+      );
+
+      test('so is its loop user', () async {
+        final got = await subscribeAs(5011, 'subscribe turn from start');
+        expect(got.map(hashOf), [t2, null]);
+      });
+
+      test("a suit gets none for another trajectory's entry, or one on no "
+          'trajectory', () async {
+        expect(await readAs(5020, 'get $t2'), 'none $t2');
+        expect(await readAs(5020, 'get $unowned'), 'none $unowned');
+        expect(((await readAs(5020, 'get $t1'))! as Frame).hash, t1);
+      });
+
+      test('a suit is sent entries added to its trajectory after it '
+          'caught up', () async {
+        user = 5020;
+        final reader = await Reader.open(
+          readSocket,
+          'subscribe turn from start',
+        );
+        expect(((await reader.next())! as Frame).hash, t1);
+        expect(await reader.next(), 'caught-up $t1');
+        await sendAs(5011, 'turn\n$t2\nnot yours');
+        final mine = ok(await sendAs(5010, 'turn\n$t1\nyours'));
+        expect(((await reader.next())! as Frame).hash, mine);
+        await reader.close();
+      });
     });
   });
 

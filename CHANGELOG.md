@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0
+
+- **The read socket checks who is reading.** It reads the reader's user from
+  the kernel, as the write socket does, and sends only what that user may
+  see: kinds a new `reads: <user> <kinds>` line in the sender table gives it
+  (`*` for every kind), or entries on a trajectory it is the loop user or
+  suit of. Breaking: a reader no `reads:` line names and assigned to no
+  trajectory now gets `refused not-granted <kind>`, so every reader of a
+  0.6 logbook needs a `reads:` line before this one is deployed.
+- An entry the reader may not see is answered as one not held: `get` says
+  `none`, `tip` and `subscribe … from` say `refused unknown`. `caught-up`
+  names the last entry the reader may see, not the logbook's head.
+- A user the kernel cannot name is refused on the read socket
+  (`refused user unknown: <why>`).
+
 ## 0.6.2
 
 - **The code-hash rule is public**, so a program that names its own code

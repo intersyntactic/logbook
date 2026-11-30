@@ -322,8 +322,8 @@ it. A reader sends one line:
   `<length>` bytes as recorded, which need not end in a newline; their
   sha256 is `<id>`, so a reader checks every one. Between the
   backlog and the first new entry comes one line, `caught-up <head>`: the
-  logbook's last entry of any kind when the backlog ended, or `start`, which
-  is also a place to subscribe from next time. Entries go out about 64 KiB
+  last entry of any kind the reader may see when the backlog ended, or
+  `start`, which is also a place to subscribe from next time. Entries go out about 64 KiB
   at a time, the next batch only once the reader has taken the last, so a
   reader that stops reading holds one batch in the service, and catches up
   from where it stopped once it reads again.
@@ -348,6 +348,38 @@ it. A reader sends one line:
 `<id>` is the id `ok` answered when the entry was written. A reader keeps
 its side of the connection open until the answer has come: the service
 closes it after `tip` and `get`.
+
+### Who may read
+
+The service reads the reader's user from the socket, as it does a
+sender's, and a user the kernel cannot name is refused
+(`refused user unknown: <why>`). A user may see an entry when either:
+
+- a `reads:` line in the sender table gives it the entry's kind, on every
+  trajectory. `*` alone gives every kind, including entries with no header:
+
+      reads: airlock event-admitted-to-mission users-assigned-to-trajectory
+      reads: backup *
+
+- or the entry is on a chain of a trajectory whose loop user or suit it is.
+  An entry that names its trajectory only in its contents has `-` for its
+  trajectory (above), so this does not give it; a suit that needs those
+  needs a `reads:` line.
+
+Everything the read socket answers goes through that one rule. An entry a
+user may not see is answered as one the logbook does not hold: `get` says
+`none`, `tip` and `subscribe … from` say `refused unknown`, and `caught-up`
+names the last entry it may see. A user assigned to a trajectory may
+subscribe to any kinds and is sent those on its trajectories. Any other
+user is refused a kind no `reads:` line gives it (`refused not-granted
+<kind>`, or `not-granted *`) rather than quietly sent less than it asked
+for. The `started` entry holds the `reads:` lines with the rest of the
+table, so the logbook shows who could read what, and when.
+
+What this does not hide: an entry's previous, which is in its bytes, can
+name an entry the reader may not see, and an entry whose bytes can be
+guessed can be confirmed by hashing a guess. The write socket still names
+tips and duplicates to senders.
 
 ## What it imports
 

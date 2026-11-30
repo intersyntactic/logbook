@@ -100,8 +100,13 @@ enum OwnershipKind {
 /// by one of them names its parent entry on its first body line and joins
 /// that entry's trajectory (see [LogbookService]). No user name holds a
 /// `:`, so the line cannot be read as a user's.
+///
+/// A line `reads: <user> <kinds>` lets that user read every entry of those
+/// kinds on the read socket, whichever trajectory it is on; `*` alone is
+/// every kind, including entries with no header. A user no `reads:` line
+/// names reads only the chains of the trajectories it is assigned to.
 final class SenderTable {
-  SenderTable._(this.bytes, this._kinds, this.attaching);
+  SenderTable._(this.bytes, this._kinds, this.attaching, this._reads);
 
   /// The table as it was read, which the `started` entry holds.
   final Uint8List bytes;
@@ -110,7 +115,10 @@ final class SenderTable {
   /// The kinds that attach.
   final Set<Kind> attaching;
 
+  final Map<UserId, _KindsRead> _reads;
+
   static const _attachingLabel = 'attaching:';
+  static const _readsLabel = 'reads:';
 
   /// [bytes] as a table. Throws a [FormatException] naming the line when a
   /// line has no kinds, a kind is not one [Kind.parse] takes, an attaching
@@ -125,6 +133,7 @@ final class SenderTable {
   }) {
     final kinds = <UserId, Set<Kind>>{};
     final attaching = <Kind>{};
+    final reads = <UserId, _KindsRead>{};
     final lines = utf8.decode(bytes).split('\n');
     for (var n = 0; n < lines.length; n++) {
       final words = lines[n].trim().split(RegExp(r'\s+'));
@@ -142,6 +151,17 @@ final class SenderTable {
         }
         continue;
       }
+      if (words.first == _readsLabel) {
+        if (words.length < 3) {
+          throw FormatException('line ${n + 1}: ${words[1]} reads no kinds');
+        }
+        final user = uidOf(words[1]);
+        if (user == null) {
+          throw FormatException('line ${n + 1}: no user ${words[1]}');
+        }
+        reads[user] = _KindsRead.parse(words.skip(2), reads[user], n + 1);
+        continue;
+      }
       final user = uidOf(words.first);
       if (user == null) {
         throw FormatException('line ${n + 1}: no user ${words.first}');
@@ -157,7 +177,7 @@ final class SenderTable {
         (kinds[user] ??= {}).add(kind);
       }
     }
-    return SenderTable._(bytes, kinds, attaching);
+    return SenderTable._(bytes, kinds, attaching, reads);
   }
 
   /// The attaching kinds of the table [bytes], as a `started` entry holds
@@ -178,6 +198,59 @@ final class SenderTable {
 
   /// Whether [user] may send [kind].
   bool allows(UserId user, Kind kind) => _kinds[user]?.contains(kind) ?? false;
+}
+
+/// The kinds a `reads:` line lets a user read on every trajectory.
+sealed class _KindsRead {
+  const _KindsRead();
+
+  /// [words], the kinds of a `reads:` on line [line], added to [before], the
+  /// user's earlier `reads:` lines. Throws a [FormatException] naming the
+  /// line when a word is not a kind, or `*` is not alone on its line.
+  static _KindsRead parse(
+    Iterable<String> words,
+    _KindsRead? before,
+    int line,
+  ) {
+    if (words.contains('*')) {
+      if (words.length > 1) {
+        throw FormatException('line $line: * reads every kind, alone');
+      }
+      return const _EveryKind();
+    }
+    final kinds = <Kind>{};
+    for (final word in words) {
+      final kind = Kind.parse(word);
+      if (kind == null) {
+        throw FormatException('line $line: $word is not a kind');
+      }
+      kinds.add(kind);
+    }
+    return switch (before) {
+      _EveryKind() => before,
+      _SomeKinds(kinds: final earlier) => _SomeKinds({...earlier, ...kinds}),
+      null => _SomeKinds(kinds),
+    };
+  }
+
+  /// Whether an entry of [kind] (null for one with no header) is read.
+  bool covers(Kind? kind);
+}
+
+final class _EveryKind extends _KindsRead {
+  const _EveryKind();
+
+  @override
+  bool covers(Kind? kind) => true;
+}
+
+final class _SomeKinds extends _KindsRead {
+  const _SomeKinds(this.kinds);
+
+  final Set<Kind> kinds;
+
+  @override
+  bool covers(Kind? kind) => kinds.contains(kind);
 }
 
 /// [user] as a user id: a number as itself, a name as `id -u` prints it.
@@ -780,6 +853,7 @@ extension on LogbookService {
   /// Reads one request line from a reader, then answers it. A reader only
   /// ever reads: nothing it sends reaches [LogbookService._answer].
   void _serveReader(Socket socket) {
+    final reading = _socketUserReader.read(socket);
     final line = BytesBuilder();
     var answered = false;
     socket.listen(
@@ -789,7 +863,11 @@ extension on LogbookService {
         line.add(nl < 0 ? chunk : Uint8List.sublistView(chunk, 0, nl));
         if (nl < 0 && line.length <= 4096) return;
         answered = true;
-        _read(socket, ascii.decode(line.takeBytes(), allowInvalid: true));
+        _read(
+          socket,
+          reading,
+          ascii.decode(line.takeBytes(), allowInvalid: true),
+        );
       },
       onDone: () => _drop(socket),
       onError: (Object _) => _drop(socket),
@@ -819,6 +897,7 @@ extension on LogbookService {
       final indexed = _order[at++];
       subscriber.pass(indexed.entry, at);
       if (!subscriber.wants(indexed.header.kind)) continue;
+      if (!_visible(subscriber.user, indexed.entry)) continue;
       final Uint8List? bytes;
       try {
         bytes = logbook.get(indexed.entry);
@@ -837,7 +916,7 @@ extension on LogbookService {
     }
     if (at == _order.length && !subscriber.caughtUp) {
       subscriber.caughtUp = true;
-      final head = _order.isEmpty ? 'start' : _order.last.entry.hex;
+      final head = _lastVisible(subscriber.user)?.hex ?? 'start';
       final line = utf8.encode('caught-up $head\n');
       socket.add(line);
       batch += line.length;
@@ -860,30 +939,91 @@ extension on LogbookService {
       '${header?.previous?.hex ?? '-'} ${bytes.length} '
       '${_trajectoryOf[_chainOf[entry]]?.id.hex ?? '-'}';
 
-  /// `get <entry>`, `tip <entry>`, or `subscribe <kinds> from <entry>`:
-  /// `<kinds>` is `*` or names joined by commas, and what comes after `from`
-  /// is an entry, or `start` for the logbook's start.
-  void _read(Socket socket, String request) {
+  /// Whether [user] may see [entry]: an entry of a kind a `reads:` line
+  /// gives it, or one on a chain of a trajectory it is the loop user or suit
+  /// of. Every answer on the read socket goes through this, and an entry
+  /// [user] may not see is answered as one the logbook does not hold.
+  bool _visible(UserId user, ObjectId entry) {
+    final kind = switch (_at[entry]) {
+      final at? => _order[at].header.kind,
+      null => null,
+    };
+    if (_senders._reads[user]?.covers(kind) ?? false) return true;
+    return switch (_trajectoryOf[_chainOf[entry]]) {
+      final trajectory? =>
+        trajectory.loopUser == user || trajectory.suit == user,
+      null => false,
+    };
+  }
+
+  /// The last entry in the order [user] may see; null when there is none.
+  ObjectId? _lastVisible(UserId user) {
+    for (var at = _order.length - 1; at >= 0; at--) {
+      if (_visible(user, _order[at].entry)) return _order[at].entry;
+    }
+    return null;
+  }
+
+  /// Why [user] may not subscribe to [kinds] (null for every kind); null when
+  /// it may. A user assigned to a trajectory may ask for any kind, and is
+  /// sent what is on its trajectories; any other user is refused a kind no
+  /// `reads:` line gives it, rather than sent less than it asked for.
+  String? _notGranted(UserId user, Set<Kind>? kinds) {
+    if (_trajectories.values.any((t) => t.loopUser == user || t.suit == user)) {
+      return null;
+    }
+    final read = _senders._reads[user];
+    if (kinds == null) {
+      return read is _EveryKind ? null : 'not-granted *';
+    }
+    for (final kind in kinds) {
+      if (!(read?.covers(kind) ?? false)) return 'not-granted $kind';
+    }
+    return null;
+  }
+
+  /// `get <entry>`, `tip <entry>`, or `subscribe <kinds> from <entry>`, from
+  /// the user in [reading]: `<kinds>` is `*` or names joined by commas, and
+  /// what comes after `from` is an entry, or `start` for the logbook's start.
+  /// A user the kernel did not name is refused with why.
+  void _read(Socket socket, SocketUserReading reading, String request) {
     void refuse(String why) {
       socket.add(utf8.encode('refused $why\n'));
       socket.close();
     }
 
+    final UserId user;
+    switch (reading) {
+      case UserRead(user: final read):
+        user = read;
+      case Unread(:final why):
+        return refuse('user unknown: $why');
+    }
     switch (request.split(' ')) {
       case ['get', final hex] when ObjectId.parse(hex) != null:
-        _get(socket, ObjectId.parse(hex)!);
+        _get(socket, user, ObjectId.parse(hex)!);
       case ['tip', final hex] when ObjectId.parse(hex) != null:
-        final start = _chainOf[ObjectId.parse(hex)!];
-        if (start == null) return refuse('unknown $hex');
-        socket.add(utf8.encode('tip ${_tipOf[start]!.hex}\n'));
+        final entry = ObjectId.parse(hex)!;
+        final start = _chainOf[entry];
+        if (start == null || !_visible(user, entry)) {
+          return refuse('unknown $hex');
+        }
+        final tip = _tipOf[start]!;
+        if (!_visible(user, tip)) return refuse('unknown $hex');
+        socket.add(utf8.encode('tip ${tip.hex}\n'));
         socket.close();
       case ['subscribe', final kinds, 'from', final after]:
         final from = _SubscribeFrom.parse(after);
-        final subscriber = _Subscriber.parse(socket, kinds);
+        final subscriber = _Subscriber.parse(socket, user, kinds);
         if (subscriber == null || from == null) return refuse('not-a-request');
+        if (_notGranted(user, subscriber.kinds) case final why?) {
+          return refuse(why);
+        }
         if (from case _FromAfter(:final entry)) {
           final at = _at[entry];
-          if (at == null) return refuse('unknown $after');
+          if (at == null || !_visible(user, entry)) {
+            return refuse('unknown $after');
+          }
           subscriber.pass(entry, at + 1);
         }
         // The backlog and the live entries are one walk through the order,
@@ -902,15 +1042,17 @@ extension on LogbookService {
   /// no header has `-` for its kind, which no kind can be. Otherwise one
   /// line: `none` when the logbook holds no such entry, `unreadable` when
   /// it does but its object is `missing` or `corrupt`, `failed` when the
-  /// object could not be read.
-  void _get(Socket socket, ObjectId entry) {
+  /// object could not be read. An entry [user] may not see is `none`.
+  void _get(Socket socket, UserId user, ObjectId entry) {
     void answer(String line) {
       socket.add(utf8.encode('$line\n'));
       socket.close();
     }
 
     final raw = _entries[entry];
-    if (raw == null) return answer('none ${entry.hex}');
+    if (raw == null || !_visible(user, entry)) {
+      return answer('none ${entry.hex}');
+    }
     final Uint8List? bytes;
     try {
       bytes = logbook.get(entry);
@@ -937,15 +1079,16 @@ final class _Indexed {
   final _Header header;
 }
 
-/// A reader subscribed to [kinds] (null for every kind) on [socket], and how
+/// [user], subscribed to [kinds] (null for every kind) on [socket], and how
 /// far through the logbook's order it has been sent.
 final class _Subscriber {
-  _Subscriber(this.socket, this.kinds);
+  _Subscriber(this.socket, this.user, this.kinds);
 
   /// About how many bytes are sent before waiting for the reader to take them.
   static const batchBytes = 64 << 10;
 
   final Socket socket;
+  final UserId user;
   final Set<Kind>? kinds;
 
   /// The last entry passed, sent or not wanted; null before the first.
@@ -981,15 +1124,15 @@ final class _Subscriber {
   };
 
   /// `*`, or kind names joined by commas; null when any name is no kind.
-  static _Subscriber? parse(Socket socket, String kinds) {
-    if (kinds == '*') return _Subscriber(socket, null);
+  static _Subscriber? parse(Socket socket, UserId user, String kinds) {
+    if (kinds == '*') return _Subscriber(socket, user, null);
     final read = <Kind>{};
     for (final name in kinds.split(',')) {
       final kind = Kind.read(name);
       if (kind == null) return null;
       read.add(kind);
     }
-    return _Subscriber(socket, read);
+    return _Subscriber(socket, user, read);
   }
 
   bool wants(Kind kind) => kinds?.contains(kind) ?? true;
