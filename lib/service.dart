@@ -31,7 +31,8 @@
 /// [Kind.usersAssignedToTrajectory] starts it and names the one user who
 /// may extend it, its loop user, and the user that wears its suit. No
 /// trajectory is assigned twice, and no user is in use by two open
-/// trajectories. Straight after one it accepts, the service writes a
+/// trajectories, unless the table has a `one-user:` line (see
+/// [SenderTable]). Straight after one it accepts, the service writes a
 /// `users-assigned-uids` root of its own recording the two users' uids, so a
 /// restart never looks them up again; an open trajectory without one gets one
 /// at the next start. An entry of kind [Kind.missionEnded] closes every chain of
@@ -102,8 +103,20 @@ enum OwnershipKind {
 /// A line `reads: <user> <kinds>` lets that user read every entry of those
 /// kinds on the read socket; `*` alone is every kind, including entries with
 /// no header. A user no `reads:` line names reads nothing.
+///
+/// A line `one-user: <user>` is for a box one person runs as one user: every
+/// trajectory's loop user and suit must be that user, and the checks that
+/// keep two trajectories' users apart are not made. Without it, a
+/// trajectory's two users are distinct, and no user is in use by two open
+/// trajectories.
 final class SenderTable {
-  SenderTable._(this.bytes, this._kinds, this.attaching, this._reads);
+  SenderTable._(
+    this.bytes,
+    this._kinds,
+    this.attaching,
+    this._reads,
+    this._oneUser,
+  );
 
   /// The table as it was read, which the `started` entry holds.
   final Uint8List bytes;
@@ -114,8 +127,13 @@ final class SenderTable {
 
   final Map<UserId, _KindsRead> _reads;
 
+  /// The one user every trajectory is assigned, when a `one-user:` line
+  /// gives one.
+  final UserId? _oneUser;
+
   static const _attachingLabel = 'attaching:';
   static const _readsLabel = 'reads:';
+  static const _oneUserLabel = 'one-user:';
 
   /// [bytes] as a table. Throws a [FormatException] naming the line when a
   /// line has no kinds, a kind is not one [Kind.parse] takes, an attaching
@@ -131,6 +149,7 @@ final class SenderTable {
     final kinds = <UserId, Set<Kind>>{};
     final attaching = <Kind>{};
     final reads = <UserId, _KindsRead>{};
+    UserId? oneUser;
     final lines = utf8.decode(bytes).split('\n');
     for (var n = 0; n < lines.length; n++) {
       final words = lines[n].trim().split(RegExp(r'\s+'));
@@ -162,6 +181,19 @@ final class SenderTable {
         reads[user] = _KindsRead.parse(words.skip(2), reads[user], n + 1);
         continue;
       }
+      if (words.first == _oneUserLabel) {
+        if (words.length != 2) {
+          throw FormatException('line ${n + 1}: one-user: names one user');
+        }
+        if (oneUser != null) {
+          throw FormatException('line ${n + 1}: one-user: given twice');
+        }
+        oneUser = uidOf(words[1]);
+        if (oneUser == null) {
+          throw FormatException('line ${n + 1}: no user ${words[1]}');
+        }
+        continue;
+      }
       final user = uidOf(words.first);
       if (user == null) {
         throw FormatException('line ${n + 1}: no user ${words.first}');
@@ -179,7 +211,7 @@ final class SenderTable {
         (kinds[user] ??= {}).add(kind);
       }
     }
-    return SenderTable._(bytes, kinds, attaching, reads);
+    return SenderTable._(bytes, kinds, attaching, reads, oneUser);
   }
 
   /// The attaching kinds of the table [bytes], as a `started` entry holds
@@ -759,7 +791,8 @@ final class LogbookService {
   /// before, it was closed or its mission ended, a user it names is not one, or an
   /// open trajectory holds either user. A trajectory's two users are never
   /// the same user, and no user is in use by two open trajectories, as
-  /// either.
+  /// either. Under a `one-user:` line, both users must be that one user
+  /// instead, and nothing else about them is checked.
   String? _refuseUsersAssigned(Uint8List body) {
     final a = _UsersAssigned.parse(body);
     if (a == null) return 'users-assigned-body';
@@ -777,6 +810,13 @@ final class LogbookService {
     if (loopUser == null) return 'no-user ${a.loopUser}';
     final suit = _uid(a.suit);
     if (suit == null) return 'no-user ${a.suit}';
+    // One person, one user: every trajectory is that user's, so there is
+    // nothing to keep apart.
+    if (_senders._oneUser case final one?) {
+      if (loopUser != one) return 'not-one-user ${a.loopUser}';
+      if (suit != one) return 'not-one-user ${a.suit}';
+      return null;
+    }
     if (loopUser == suit) return 'in-use ${a.suit}';
     for (final open in _trajectories.values) {
       if (_endedMissions.contains(open.mission) ||

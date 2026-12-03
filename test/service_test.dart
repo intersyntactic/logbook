@@ -664,6 +664,95 @@ void main() {
       },
     );
 
+    group('one-user:', () {
+      const sends =
+          'users-assigned-to-trajectory mission-ended trajectory-closed turn';
+
+      test('lets every trajectory be that one user\'s, as loop user and '
+          'suit, and the started entry says so', () async {
+        await service.close();
+        service = await start('$me $sends\none-user: $me\n');
+        expect(
+          object(count()),
+          allOf(startsWith('started\n'), contains('one-user: $me\n')),
+        );
+        final a = ok(
+          await send(socket, usersAssigned(trajectory1, mission1, me, me)),
+        );
+        // A second open trajectory, the same user named by its uid.
+        final b = ok(
+          await send(
+            socket,
+            usersAssigned(trajectory2, mission1, me, '$myUid'),
+          ),
+        );
+        final t = ok(await send(socket, 'turn\n$a\nx'));
+        ok(await send(socket, 'turn\n$b\ny'));
+        // Ending a mission still closes its chains.
+        ok(await end(mission1));
+        expect(
+          await send(socket, 'turn\n$t\nz'),
+          'refused mission-ended $mission1',
+        );
+      });
+
+      test('refuses a trajectory naming any other user', () async {
+        await service.close();
+        service = await start('$me $sends\none-user: $me\n');
+        expect(
+          await send(socket, usersAssigned(trajectory1, mission1, me, '9001')),
+          'refused not-one-user 9001',
+        );
+        expect(
+          await send(socket, usersAssigned(trajectory1, mission1, '9001', me)),
+          'refused not-one-user 9001',
+        );
+        expect(
+          await send(
+            socket,
+            usersAssigned(trajectory1, mission1, '9001', '9002'),
+          ),
+          'refused not-one-user 9001',
+        );
+      });
+
+      test(
+        'without it, one user for both roles is refused, as before',
+        () async {
+          expect(
+            await send(socket, usersAssigned(trajectory1, mission1, me, me)),
+            'refused in-use $me',
+          );
+        },
+      );
+
+      test('names exactly one user, once', () {
+        for (final (bad, why) in [
+          ('one-user: 5001 5002\n', 'one-user: names one user'),
+          ('one-user: 5001\none-user: 5001\n', 'one-user: given twice'),
+          ('one-user: nobody-here\n', 'no user nobody-here'),
+        ]) {
+          expect(
+            () => SenderTable.parse(
+              bytesOf(bad),
+              uidOf: (name) => switch (int.tryParse(name)) {
+                final n? => UserId.parse(n),
+                null => null,
+              },
+            ),
+            throwsA(
+              isA<FormatException>().having(
+                (e) => e.message,
+                'message',
+                contains(why),
+              ),
+            ),
+            reason: bad,
+          );
+        }
+      });
+    });
+
     test('finds users through the uidOf it is given', () async {
       await service.close();
       final uids = {
