@@ -12,7 +12,7 @@
   records the line with the rest of the table.
 - Rolling back to 0.7.0 needs the `one-user:` line taken out: 0.7.0 reads it
   as a user, finds none, and does not start.
-- **The code hash changes**: `94eac304094702361177b30412be694c1f49608ee95b8516e2c2c4181064ecd2`.
+- **The code hash changes**: `bba3dae0e00835ea2cf02a0c3d88cf612f4cd0f9cbd1c08dfd54478becd2b64d`.
 
 ## 0.7.0
 

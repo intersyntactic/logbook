@@ -722,6 +722,30 @@ void main() {
         );
       });
 
+      test('looks its user up as it looks up an assignment\'s, not with the '
+          'table\'s lookup', () async {
+        await service.close();
+        final mine = UserId.parse(myUid)!;
+        service = await LogbookService.start(
+          Logbook.open(dir)!,
+          SenderTable.parse(
+            bytesOf('$me $sends\none-user: solo\n'),
+            // The table's lookup only checks the user exists.
+            uidOf: (name) => name == 'solo' ? UserId.parse(5005) : mine,
+          ),
+          socket,
+          readSocket: readSocket,
+          uidOf: (name) => name == 'solo' ? mine : null,
+        );
+        final a = ok(
+          await send(
+            socket,
+            usersAssigned(trajectory1, mission1, 'solo', 'solo'),
+          ),
+        );
+        ok(await send(socket, 'turn\n$a\nx'));
+      });
+
       test('still keeps apart an open trajectory assigned before the line, '
           'until it closes', () async {
         await service.close();
