@@ -44,6 +44,13 @@
 - A read request over 4096 bytes is refused without being parsed.
 - Rolling back to 0.6 needs the `reads:` lines taken out of the table: 0.6
   does not start with them.
+- **Deploy order: readers first.** Two answers are new to readers: `get`
+  ends with `-` instead of the 96 bytes for a reader whose `reads:` line is
+  not `*`, and a subscription can end with `failed unreadable <id>
+  missing|corrupt` or `failed <why>`. An `is_logbook_client` that predates
+  0.7.0 reports both as a broken read. So: release a client that reads
+  both, move every reader to it, then deploy this service (with the
+  `reads:` lines).
 - **Breaking: no more re-exports.** `is_logbook.dart` no longer exports
   `is_logbook_format`, and `service.dart` no longer exports `Kind`,
   `SocketUserReader` or `UserId`. A program that names a type imports the
