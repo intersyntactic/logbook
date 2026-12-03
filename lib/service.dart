@@ -1004,7 +1004,7 @@ final class _ReaderView implements LogAsReaderSeesIt {
     } on CorruptObject {
       return const Unreadable(LostBytes.corrupt);
     } on FileSystemException catch (e) {
-      return GetFailed(e.message.replaceAll('\n', ' '));
+      return GetFailed(OneLine.of(e.message));
     }
     if (bytes == null) return const Unreadable(LostBytes.missing);
     // The 96 bytes name the entry before this one in the whole logbook, so
@@ -1046,7 +1046,7 @@ final class _Feed implements EntryFeed {
   }
 
   @override
-  SeenEntry? next() {
+  FeedStep? next() {
     final service = _view._service;
     final order = service._order;
     // The order is read back whenever another process adds, so where to go
@@ -1063,14 +1063,19 @@ final class _Feed implements EntryFeed {
       pass(indexed.entry, at);
       if (!_kinds.wants(indexed.header.kind)) continue;
       if (!_view._visible(indexed.entry)) continue;
-      final Uint8List? bytes;
+      // Every way the bytes cannot be read is a step of its own.
       try {
-        bytes = service.logbook.get(indexed.entry);
+        return switch (service.logbook.get(indexed.entry)) {
+          final bytes? => Fed(
+            _view._seen(indexed.entry, indexed.header, bytes),
+          ),
+          null => FedLost(indexed.entry, LostBytes.missing),
+        };
       } on CorruptObject {
-        continue;
+        return FedLost(indexed.entry, LostBytes.corrupt);
+      } on FileSystemException catch (e) {
+        return FedFailed(OneLine.of(e.message));
       }
-      if (bytes == null) continue;
-      return _view._seen(indexed.entry, indexed.header, bytes);
     }
     return null;
   }

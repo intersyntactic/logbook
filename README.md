@@ -334,9 +334,12 @@ it. A reader sends one line:
   without walking `previous` links, and needs only the kinds it uses. An
   entry that names its trajectory only in its contents (an outcome, an
   admission) has `-`. The subscription is answered `failed <why>` instead,
-  and closed, when the service cannot record it (below), and ends with
-  `failed <why>` when an entry it is owed cannot be read: never with that
-  entry skipped.
+  and closed, when the service cannot record it (below). It ends with
+  `failed unreadable <entry> missing` or `corrupt` when an entry it is owed
+  lost its bytes since the service read them, and `failed <why>` when they
+  could not be read: never with that entry skipped. (An entry whose bytes
+  were already lost when the service started has no kind the service
+  knows, so only `get` and `tip` reach it, as above.)
 - `tip <entry>`: answered `tip <id>`, the last entry on that entry's chain
   the reader may see (below), which for a reader that sees the whole chain
   is its tip.

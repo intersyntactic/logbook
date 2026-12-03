@@ -33,12 +33,15 @@
   told `not-owner` even when the chain's mission ended or its trajectory
   closed: only its owner is told `mission-ended <id>` or
   `trajectory-closed <id>`.
-- A subscription whose next entry cannot be read ends with `failed <why>`
-  instead of stopping the service.
+- A subscription never skips an entry it is owed: one whose bytes went
+  missing or corrupt since the service read them ends it with
+  `failed unreadable <id> missing|corrupt`, and one that cannot be read
+  with `failed <why>`. Before, the first two were skipped silently and the
+  third stopped the service.
 - Rolling back to 0.6 needs the `reads:` lines taken out of the table: 0.6
   does not start with them.
 - **The code hash changes**:
-  `5e125b1923532300e46d2765d509b53b5bcc0c9c475883f1c12b38dfe7646263`.
+  `6852a0c3c755f9788d4089478bdfeb0c9a69a03c8be8c3247b7e206a46eeef8d`.
 
 ## 0.6.2
 

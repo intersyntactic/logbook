@@ -316,6 +316,40 @@ void main() {
       expect(await reader.next(), isNull);
     });
 
+    test(
+      'ends a subscription with failed unreadable when an entry it is owed '
+      'lost its bytes since the service read them, never skipping it',
+      () async {
+        final a = ok(await send(socket, 'turn\n-\na'));
+        final b = ok(await send(socket, 'turn\n-\nb'));
+        File objectOf(String id) => File(
+          '${dir.path}/objects/${id.substring(0, 2)}/${id.substring(2)}',
+        );
+        objectOf(a).deleteSync();
+        objectOf(b).writeAsStringSync('turn\n-\nnot b');
+        var reader = await Reader.open(readSocket, 'subscribe turn from start');
+        expect(await reader.next(), 'failed unreadable $a missing');
+        expect(await reader.next(), isNull);
+        reader = await Reader.open(readSocket, 'subscribe turn from $a');
+        expect(await reader.next(), 'failed unreadable $b corrupt');
+        expect(await reader.next(), isNull);
+      },
+    );
+
+    test(
+      'a request longer than 4096 bytes is no request, however it ends',
+      () async {
+        for (final request in [
+          'subscribe * from start${' ' * 5000}',
+          '${'x' * (300 << 10)}\nsubscribe * from start',
+        ]) {
+          final reader = await Reader.open(readSocket, request);
+          expect(await reader.next(), 'refused not-a-request');
+          await reader.close();
+        }
+      },
+    );
+
     test('a closing service ends its subscribers', () async {
       final reader = await Reader.open(readSocket, 'subscribe turn from start');
       expect(await reader.next(), startsWith('caught-up '));

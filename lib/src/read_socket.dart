@@ -58,11 +58,52 @@ abstract interface class LogAsReaderSeesIt {
 
 /// A subscription's walk through the logbook's order.
 abstract interface class EntryFeed {
-  /// The next entry for the reader; null when it has been sent every one the
-  /// logbook holds now. Called again after an add, it goes on from there.
-  /// Throws a [FileSystemException] when the next entry's bytes cannot be
-  /// read.
-  SeenEntry? next();
+  /// The next step for the reader; null when it has been sent every entry
+  /// the logbook holds now. Called again after an add, it goes on from
+  /// there. An entry it is owed whose bytes cannot be read is a step of its
+  /// own, never skipped.
+  FeedStep? next();
+}
+
+/// What a subscription's walk comes to next.
+sealed class FeedStep {
+  const FeedStep();
+}
+
+/// An entry to send.
+final class Fed extends FeedStep {
+  const Fed(this.entry);
+
+  final SeenEntry entry;
+}
+
+/// An entry the reader is owed whose bytes are `missing` or `corrupt`.
+final class FedLost extends FeedStep {
+  const FedLost(this.entry, this.why);
+
+  final ObjectId entry;
+  final LostBytes why;
+}
+
+/// An entry the reader is owed whose bytes could not be read.
+final class FedFailed extends FeedStep {
+  const FedFailed(this.why);
+
+  final OneLine why;
+}
+
+/// Text that is one line, so it cannot add a line to the protocol.
+final class OneLine {
+  const OneLine._(this.text);
+
+  /// [text] with each line break made a space.
+  factory OneLine.of(String text) =>
+      OneLine._(text.replaceAll(RegExp(r'[\r\n]'), ' '));
+
+  final String text;
+
+  @override
+  String toString() => text;
 }
 
 /// What the read socket needs of the logbook: a view for each reader, and a
@@ -181,9 +222,9 @@ enum LostBytes { missing, corrupt }
 
 /// An entry whose bytes could not be read, with why on one line.
 final class GetFailed extends GetAnswer {
-  const GetFailed(this.message);
+  const GetFailed(this.why);
 
-  final String message;
+  final OneLine why;
 }
 
 /// Why a read is refused. Two refusals are equal when they are counted
@@ -383,8 +424,12 @@ final class ReadSocket {
     socket.listen(
       (chunk) {
         if (answered || _closed) return;
+        // A request is one line of at most 4096 bytes: no more is kept, and
+        // a longer one is answered as no request.
         final nl = chunk.indexOf(0x0a);
-        line.add(nl < 0 ? chunk : Uint8List.sublistView(chunk, 0, nl));
+        final end = nl < 0 ? chunk.length : nl;
+        final room = 4097 - line.length;
+        line.add(Uint8List.sublistView(chunk, 0, end < room ? end : room));
         if (nl < 0 && line.length <= 4096) return;
         answered = true;
         _answer(
@@ -477,8 +522,8 @@ final class ReadSocket {
             _count(user, Unknown(entry));
           case Unreadable(:final why):
             say('unreadable ${entry.hex} ${why.name}');
-          case GetFailed(:final message):
-            say('failed $message');
+          case GetFailed(:final why):
+            say('failed $why');
         }
       case ['tip', final hex] when ObjectId.parse(hex) != null:
         final entry = ObjectId.parse(hex)!;
@@ -540,36 +585,34 @@ final class ReadSocket {
     if (subscription.sending || subscription.dropped) return;
     final socket = subscription.socket;
     var batch = 0;
-    var end = false;
     while (batch < batchBytes) {
-      final SeenEntry? seen;
-      try {
-        seen = subscription.feed.next();
-      } on FileSystemException catch (e) {
-        // An entry the reader is owed cannot be read: say so and end the
-        // subscription, rather than skip it and send the rest.
-        socket.add(utf8.encode('failed ${e.message.replaceAll('\n', ' ')}\n'));
-        subscription.dropped = true;
-        _subscriptions.remove(subscription);
-        socket.close();
-        return;
+      switch (subscription.feed.next()) {
+        case Fed(entry: final seen):
+          final line = utf8.encode('${_entryLine(seen)}\n');
+          socket
+            ..add(line)
+            ..add(seen.bytes);
+          batch += line.length + seen.bytes.length;
+          continue;
+        case null:
+          if (!subscription.caughtUp) {
+            subscription.caughtUp = true;
+            final head = subscription.view.last?.hex ?? 'start';
+            final line = utf8.encode('caught-up $head\n');
+            socket.add(line);
+            batch += line.length;
+          }
+        // An entry the reader is owed that cannot be read ends the
+        // subscription with why, rather than be skipped for the rest.
+        case FedLost(:final entry, :final why):
+          return _end(
+            subscription,
+            'failed unreadable ${entry.hex} ${why.name}',
+          );
+        case FedFailed(:final why):
+          return _end(subscription, 'failed $why');
       }
-      if (seen == null) {
-        end = true;
-        break;
-      }
-      final line = utf8.encode('${_entryLine(seen)}\n');
-      socket
-        ..add(line)
-        ..add(seen.bytes);
-      batch += line.length + seen.bytes.length;
-    }
-    if (end && !subscription.caughtUp) {
-      subscription.caughtUp = true;
-      final head = subscription.view.last?.hex ?? 'start';
-      final line = utf8.encode('caught-up $head\n');
-      socket.add(line);
-      batch += line.length;
+      break;
     }
     if (batch == 0) return;
     // Dart refuses an add while a flush is running, so nothing more is sent
@@ -579,6 +622,16 @@ final class ReadSocket {
       subscription.sending = false;
       _pump(subscription);
     }, onError: (Object _) => _drop(socket));
+  }
+
+  /// Sends [subscription] its last [line] after what is already on its way,
+  /// and ends it.
+  void _end(_Subscription subscription, String line) {
+    subscription.dropped = true;
+    _subscriptions.remove(subscription);
+    subscription.socket
+      ..add(utf8.encode('$line\n'))
+      ..close();
   }
 
   /// `entry <id> <kind> <previous> <length> <trajectory>` for [seen] (`-`
