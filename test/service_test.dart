@@ -687,7 +687,13 @@ void main() {
           ),
         );
         final t = ok(await send(socket, 'turn\n$a\nx'));
-        ok(await send(socket, 'turn\n$b\ny'));
+        final u = ok(await send(socket, 'turn\n$b\ny'));
+        // A restart reads both back and keeps accepting: neither the open
+        // trajectories nor their shared user stop a third.
+        await service.close();
+        service = await start('$me $sends\none-user: $me\n');
+        ok(await send(socket, 'turn\n$u\ny2'));
+        ok(await send(socket, usersAssigned(trajectory3, mission2, me, me)));
         // Ending a mission still closes its chains.
         ok(await end(mission1));
         expect(
@@ -716,6 +722,23 @@ void main() {
         );
       });
 
+      test('still keeps apart an open trajectory assigned before the line, '
+          'until it closes', () async {
+        await service.close();
+        service = await start('$me $sends\n');
+        ok(
+          await send(socket, usersAssigned(trajectory1, mission1, '9001', me)),
+        );
+        await service.close();
+        service = await start('$me $sends\none-user: $me\n');
+        expect(
+          await send(socket, usersAssigned(trajectory2, mission1, me, me)),
+          'refused in-use $me',
+        );
+        ok(await close(trajectory1));
+        ok(await send(socket, usersAssigned(trajectory2, mission1, me, me)));
+      });
+
       test(
         'without it, one user for both roles is refused, as before',
         () async {
@@ -728,6 +751,7 @@ void main() {
 
       test('names exactly one user, once', () {
         for (final (bad, why) in [
+          ('one-user:\n', 'one-user: names one user'),
           ('one-user: 5001 5002\n', 'one-user: names one user'),
           ('one-user: 5001\none-user: 5001\n', 'one-user: given twice'),
           ('one-user: nobody-here\n', 'no user nobody-here'),
@@ -2134,6 +2158,15 @@ void main() {
           reason: bad,
         );
       }
+    });
+
+    test('keeps its own copy of the bytes, which no one can change, so the '
+        'started entry records the table it enforces', () {
+      final given = bytesOf('$me turn\n');
+      final table = SenderTable.parse(given);
+      given.fillRange(0, given.length, 0x78);
+      expect(utf8.decode(table.bytes), '$me turn\n');
+      expect(() => table.bytes[0] = 0x78, throwsUnsupportedError);
     });
 
     test('takes comments and blank lines', () {

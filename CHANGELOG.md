@@ -5,13 +5,14 @@
 - **A `one-user: <user>` line in the sender table**, for a box one person
   runs as one user (all as root, where no `loop-N` or `suit-N` users can be
   made). With it, every trajectory's loop user and suit must be that user
-  (`refused not-one-user <user>` otherwise), and the checks that keep two
-  trajectories' users apart (`in-use`) are not made. Ownership and closing
-  are unchanged. Without the line, nothing changes. Every `started` entry
+  (`refused not-one-user <user>` otherwise), and those trajectories may
+  all share it. A trajectory still open from before the line keeps its
+  users to itself (`in-use`) until it closes. Ownership and closing are
+  unchanged. Without the line, nothing changes. Every `started` entry
   records the line with the rest of the table.
 - Rolling back to 0.7.0 needs the `one-user:` line taken out: 0.7.0 reads it
   as a user, finds none, and does not start.
-- **The code hash changes**: `5bfab5003398dc05fa3d65dc5850f4658dab81fb0d6a35fb65edc7c20137a923`.
+- **The code hash changes**: `94eac304094702361177b30412be694c1f49608ee95b8516e2c2c4181064ecd2`.
 
 ## 0.7.0
 

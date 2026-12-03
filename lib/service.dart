@@ -105,8 +105,9 @@ enum OwnershipKind {
 /// no header. A user no `reads:` line names reads nothing.
 ///
 /// A line `one-user: <user>` is for a box one person runs as one user: every
-/// trajectory's loop user and suit must be that user, and the checks that
-/// keep two trajectories' users apart are not made. Without it, a
+/// trajectory's loop user and suit must be that user, and those
+/// trajectories may share it; one still open from before the line keeps
+/// its users to itself. Without it, a
 /// trajectory's two users are distinct, and no user is in use by two open
 /// trajectories.
 final class SenderTable {
@@ -155,7 +156,11 @@ final class SenderTable {
       final words = lines[n].trim().split(RegExp(r'\s+'));
       if (words.first.isEmpty || words.first.startsWith('#')) continue;
       if (words.length < 2) {
-        throw FormatException('line ${n + 1}: ${words.first} has no kinds');
+        throw FormatException(
+          words.first == _oneUserLabel
+              ? 'line ${n + 1}: one-user: names one user'
+              : 'line ${n + 1}: ${words.first} has no kinds',
+        );
       }
       if (words.first == _attachingLabel) {
         for (final word in words.skip(1)) {
@@ -211,7 +216,15 @@ final class SenderTable {
         (kinds[user] ??= {}).add(kind);
       }
     }
-    return SenderTable._(bytes, kinds, attaching, reads, oneUser);
+    // A copy no one can change, so the table `started` records is the one
+    // the service enforces.
+    return SenderTable._(
+      Uint8List.fromList(bytes).asUnmodifiableView(),
+      kinds,
+      attaching,
+      reads,
+      oneUser,
+    );
   }
 
   /// The attaching kinds of the table [bytes], as a `started` entry holds
@@ -791,8 +804,9 @@ final class LogbookService {
   /// before, it was closed or its mission ended, a user it names is not one, or an
   /// open trajectory holds either user. A trajectory's two users are never
   /// the same user, and no user is in use by two open trajectories, as
-  /// either. Under a `one-user:` line, both users must be that one user
-  /// instead, and nothing else about them is checked.
+  /// either. Under a `one-user:` line, both users must be that one user,
+  /// and its own trajectories may share it; any other open trajectory still
+  /// keeps its users to itself.
   String? _refuseUsersAssigned(Uint8List body) {
     final a = _UsersAssigned.parse(body);
     if (a == null) return 'users-assigned-body';
@@ -810,19 +824,22 @@ final class LogbookService {
     if (loopUser == null) return 'no-user ${a.loopUser}';
     final suit = _uid(a.suit);
     if (suit == null) return 'no-user ${a.suit}';
-    // One person, one user: every trajectory is that user's, so there is
-    // nothing to keep apart.
-    if (_senders._oneUser case final one?) {
+    final one = _senders._oneUser;
+    if (one != null) {
       if (loopUser != one) return 'not-one-user ${a.loopUser}';
       if (suit != one) return 'not-one-user ${a.suit}';
-      return null;
+    } else if (loopUser == suit) {
+      return 'in-use ${a.suit}';
     }
-    if (loopUser == suit) return 'in-use ${a.suit}';
     for (final open in _trajectories.values) {
       if (_endedMissions.contains(open.mission) ||
           _closedTrajectories.contains(open.id)) {
         continue;
       }
+      // The one user's own trajectories share it by design. Any other open
+      // trajectory (one assigned before the line was added) still keeps its
+      // users to itself.
+      if (one != null && open.loopUser == one && open.suit == one) continue;
       final inUse = {open.loopUser, open.suit};
       if (inUse.contains(loopUser)) return 'in-use ${a.loopUser}';
       if (inUse.contains(suit)) return 'in-use ${a.suit}';

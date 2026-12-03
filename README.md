@@ -244,8 +244,10 @@ nothing:
   On a box one person runs as one user (all as root, say, where no
   `loop-N` or `suit-N` users can be made), a sender-table line
   `one-user: <user>` turns that off: every trajectory's loop user and suit
-  must be that user (`not-one-user <user>` otherwise), and neither the
-  same-user nor the in-use check is made. Everything else holds: only the
+  must be that user (`not-one-user <user>` otherwise), and those
+  trajectories may all share it. A trajectory still open from before the
+  line, with other users, keeps them to itself: while it is open, the one
+  user is refused `in-use` if it holds either role there. Everything else holds: only the
   loop user extends a chain, and an ended mission or closed trajectory
   still closes it. Since the line is in the table, every `started` entry
   records that the logbook ran this way. Without the line, the checks are
