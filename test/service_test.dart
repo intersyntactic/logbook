@@ -339,9 +339,13 @@ void main() {
     test(
       'a request longer than 4096 bytes is no request, however it ends',
       () async {
+        // A valid request in its first 4097 bytes, and more after.
+        const head = 'subscribe ', tail = ' from start';
+        final longKind = 'k' * (4097 - head.length - tail.length);
         for (final request in [
           'subscribe * from start${' ' * 5000}',
           '${'x' * (300 << 10)}\nsubscribe * from start',
+          '$head$longKind$tail${' more' * 10}',
         ]) {
           final reader = await Reader.open(readSocket, request);
           expect(await reader.next(), 'refused not-a-request');
@@ -1921,6 +1925,41 @@ void main() {
     final reader = await Reader.open(readSocket, 'subscribe turn from start');
     expect(await reader.next(), startsWith('caught-up '));
     await reader.close();
+  });
+
+  test('a socket file it may not connect to stops the start, and is not '
+      'removed: it may be a live service', () async {
+    final held = File('${dir.path}.held.sock');
+    final live = await ServerSocket.bind(
+      InternetAddress(held.path, type: InternetAddressType.unix),
+      0,
+    );
+    Process.runSync('chmod', ['000', held.path]);
+    addTearDown(() async {
+      await live.close();
+      if (held.existsSync()) held.deleteSync();
+    });
+    final otherDir = Directory.systemTemp.createTempSync('service_test_held');
+    final logbook = Logbook.open(otherDir)!;
+    addTearDown(() {
+      logbook.close();
+      otherDir.deleteSync(recursive: true);
+    });
+    await expectLater(
+      LogbookService.start(
+        logbook,
+        SenderTable.parse(bytesOf(withReader('$me turn\n'))),
+        held,
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('cannot tell whether a service listens'),
+        ),
+      ),
+    );
+    expect(held.existsSync(), isTrue);
   });
 
   group('the read socket open to others', () {

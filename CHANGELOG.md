@@ -38,10 +38,14 @@
   `failed unreadable <id> missing|corrupt`, and one that cannot be read
   with `failed <why>`. Before, the first two were skipped silently and the
   third stopped the service.
+- A start removes an old socket file only when connecting to it is
+  refused. Any other failure (permission denied) stops the start instead,
+  since the file may belong to a live service.
+- A read request over 4096 bytes is refused without being parsed.
 - Rolling back to 0.6 needs the `reads:` lines taken out of the table: 0.6
   does not start with them.
 - **The code hash changes**:
-  `6852a0c3c755f9788d4089478bdfeb0c9a69a03c8be8c3247b7e206a46eeef8d`.
+  `e2c9b0e516738c47df2e3e0da048672cbe5b73f5f0c44afc7d3eda2616981d56`.
 
 ## 0.6.2
 

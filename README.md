@@ -338,8 +338,10 @@ it. A reader sends one line:
   `failed unreadable <entry> missing` or `corrupt` when an entry it is owed
   lost its bytes since the service read them, and `failed <why>` when they
   could not be read: never with that entry skipped. (An entry whose bytes
-  were already lost when the service started has no kind the service
-  knows, so only `get` and `tip` reach it, as above.)
+  were already lost when the service last read the logbook back, at its
+  start or after another process added to it, has no kind the service
+  knows, so a subscription passes it and only `get` and `tip` reach it, as
+  above.)
 - `tip <entry>`: answered `tip <id>`, the last entry on that entry's chain
   the reader may see (below), which for a reader that sees the whole chain
   is its tip.

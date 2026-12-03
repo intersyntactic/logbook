@@ -432,10 +432,15 @@ final class ReadSocket {
         line.add(Uint8List.sublistView(chunk, 0, end < room ? end : room));
         if (nl < 0 && line.length <= 4096) return;
         answered = true;
+        final request = line.takeBytes();
+        // A line past the limit is never parsed, so no prefix of one can
+        // read as a request.
         _answer(
           socket,
           reading,
-          ascii.decode(line.takeBytes(), allowInvalid: true),
+          request.length > 4096
+              ? ''
+              : ascii.decode(request, allowInvalid: true),
         );
       },
       onDone: () => _drop(socket),

@@ -429,6 +429,9 @@ final class LogbookService {
     return service;
   }
 
+  /// `ECONNREFUSED` on this system: a socket file nothing listens on.
+  static final _connectionRefused = Platform.isMacOS ? 61 : 111;
+
   static Future<ServerSocket> _bind(File socket) async {
     final address = InternetAddress(
       socket.path,
@@ -438,7 +441,16 @@ final class LogbookService {
       try {
         (await Socket.connect(address, 0)).destroy();
         throw StateError('a service is already listening on ${socket.path}');
-      } on SocketException {
+      } on SocketException catch (e) {
+        // Only a refused connection says nothing listens. Any other failure
+        // (permission denied, say) may hide a live service, whose socket is
+        // not this start's to remove.
+        if (e.osError?.errorCode != _connectionRefused) {
+          throw StateError(
+            'cannot tell whether a service listens on '
+            '${socket.path}: $e',
+          );
+        }
         socket.deleteSync();
       }
     }
