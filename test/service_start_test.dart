@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:is_content_id/is_content_id.dart';
 import 'package:is_logbook/is_logbook.dart';
 import 'package:is_logbook/run_service.dart';
 import 'package:test/test.dart';

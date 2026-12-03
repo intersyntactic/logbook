@@ -1,5 +1,67 @@
 # Changelog
 
+## 0.7.0
+
+- **The read socket checks who is reading.** It reads the reader's user from
+  the kernel, as the write socket does, and sends only the kinds a new
+  `reads: <user> <kinds>` line in the sender table gives it (`*` for every
+  kind). Breaking: a reader no `reads:` line names reads nothing, and a
+  subscription naming a kind not given is refused whole
+  (`refused not-granted <kind>`), so every reader of a 0.6 logbook needs a
+  `reads:` line before this one is deployed.
+- An entry the reader may not see is answered as one not held: `get` says
+  `none`, `tip` and `subscribe … from` say `refused unknown`. `caught-up`
+  and `tip` name the last entry the reader may see, not the logbook's head
+  or the chain's tip, so an entry it may not see changes nothing it is told.
+- `get` sends the 96 bytes that record an entry only to a reader whose
+  `reads:` line is `*`, and `-` to any other: they name the entry before it
+  in the whole logbook.
+- A user the kernel cannot name is refused on the read socket
+  (`refused user unknown: <why>`).
+- **Reads are recorded**, in two kinds the service writes and no sender
+  table may name: `read-accepted`, one per accepted subscription, and
+  `read-refused`, counted per user and refusal and written at counts 1, 2,
+  4, 8 and so on. A reader of every kind now sees these, and its
+  `caught-up` names its own subscription's record.
+- **The service refuses to start if its read socket gives others write**,
+  which on Linux is what connecting takes.
+- Everything the read socket says is written by its own library, which
+  reaches the logbook only through one reader's view of it.
+- The write socket refuses an entry on a trajectory's chain its sender may
+  not extend before naming that chain's tip, where it used to answer
+  `refused not-tip <tip>` first. A sender that does not own a chain is
+  told `not-owner` even when the chain's mission ended or its trajectory
+  closed: only its owner is told `mission-ended <id>` or
+  `trajectory-closed <id>`.
+- A subscription never skips an entry it is owed: one whose bytes went
+  missing or corrupt since the service read them ends it with
+  `failed unreadable <id> missing|corrupt`, and one that cannot be read
+  with `failed <why>`. Before, the first two were skipped silently and the
+  third stopped the service.
+- A start removes an old socket file only when connecting to it is
+  refused. Any other failure (permission denied) stops the start instead,
+  since the file may belong to a live service.
+- A read request over 4096 bytes is refused without being parsed.
+- Rolling back to 0.6 needs the `reads:` lines taken out of the table: 0.6
+  does not start with them.
+- **Deploy order: readers first.** Two answers are new to readers: `get`
+  ends with `-` instead of the 96 bytes for a reader whose `reads:` line is
+  not `*`, and a subscription can end with `failed unreadable <id>
+  missing|corrupt` or `failed <why>`. An `is_logbook_client` that predates
+  0.7.0 reports both as a broken read. So: release a client that reads
+  both, move every reader to it, then deploy this service (with the
+  `reads:` lines).
+- **Breaking: no more re-exports.** `is_logbook.dart` no longer exports
+  `is_logbook_format`, and `service.dart` no longer exports `Kind`,
+  `SocketUserReader` or `UserId`. A program that names a type imports the
+  package that defines it: `is_content_id` for `ObjectId`, `FileSetId` and
+  `Sha256Name`, `is_logbook_format` for `Kind`, `LogbookEntry` and
+  `EntryHash`, `is_unix_socket_user_check` for `UserId` and
+  `SocketUserReader`.
+- Depends on `is_logbook_format` ^0.2.0.
+- **The code hash changes**:
+  `0138db695608d67eddbec4f4c816cdfde7fdaf01b373f27928d41c5f23bec2be`.
+
 ## 0.6.2
 
 - **The code-hash rule is public**, so a program that names its own code
