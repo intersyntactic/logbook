@@ -58,6 +58,7 @@ import 'package:is_logbook_format/is_logbook_format.dart';
 import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
 
 import 'is_logbook.dart';
+import 'src/read_socket.dart';
 
 export 'package:is_logbook_format/is_logbook_format.dart' show Kind;
 export 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart'
@@ -102,9 +103,8 @@ enum OwnershipKind {
 /// `:`, so the line cannot be read as a user's.
 ///
 /// A line `reads: <user> <kinds>` lets that user read every entry of those
-/// kinds on the read socket, whichever trajectory it is on; `*` alone is
-/// every kind, including entries with no header. A user no `reads:` line
-/// names reads only the chains of the trajectories it is assigned to.
+/// kinds on the read socket; `*` alone is every kind, including entries with
+/// no header. A user no `reads:` line names reads nothing.
 final class SenderTable {
   SenderTable._(this.bytes, this._kinds, this.attaching, this._reads);
 
@@ -171,7 +171,9 @@ final class SenderTable {
         if (kind == null) {
           throw FormatException('line ${n + 1}: $word is not a kind');
         }
-        if (OwnershipKind.of(kind) == OwnershipKind.usersAssignedUids) {
+        if (OwnershipKind.of(kind) == OwnershipKind.usersAssignedUids ||
+            kind == ReadRecord.acceptedKind ||
+            kind == ReadRecord.refusedKind) {
           throw FormatException('line ${n + 1}: only the service writes $word');
         }
         (kinds[user] ??= {}).add(kind);
@@ -268,6 +270,11 @@ UserId? _uidOfUser(String user) {
   return uid == null ? null : UserId.parse(uid);
 }
 
+/// Whether users outside [socket]'s owner and group may connect to it:
+/// connecting to a Unix socket takes write permission, so whether its mode
+/// gives others write.
+bool otherUsersMayConnect(File socket) => socket.statSync().mode & 0x2 != 0;
+
 /// The writer of [logbook], listening on [socket].
 final class LogbookService {
   LogbookService._(
@@ -341,8 +348,8 @@ final class LogbookService {
   /// Users looked up since the chains were last read back.
   final _uids = <String, UserId?>{};
 
-  /// The readers subscribed to entries as they are added.
-  final _subscribers = <_Subscriber>{};
+  /// The read socket's server, when there is one.
+  ReadSocket? _reads;
 
   /// Starts writing [logbook] for the senders in [senders], listening on
   /// [socket], and for readers on [readSocket] when it is given. Reads the
@@ -350,8 +357,12 @@ final class LogbookService {
   /// [StateError] when another service is listening on either socket; a
   /// socket file nothing listens on is replaced. [uidOf] finds the users a
   /// `users-assigned-to-trajectory` names, as [SenderTable.parse]'s does.
-  /// [socketUserReader] reads who is on the other end of [socket], the running
-  /// kernel's reader by default.
+  /// [socketUserReader] reads who is on the other end of either socket, the
+  /// running kernel's reader by default.
+  ///
+  /// Throws a [StateError], and listens on neither, when
+  /// [othersMayConnect] says users outside [readSocket]'s owner and group
+  /// may connect to it once bound: [otherUsersMayConnect] by default.
   static Future<LogbookService> start(
     Logbook logbook,
     SenderTable senders,
@@ -359,19 +370,35 @@ final class LogbookService {
     File? readSocket,
     UserId? Function(String user) uidOf = _uidOfUser,
     SocketUserReader? socketUserReader,
+    bool Function(File socket) othersMayConnect = otherUsersMayConnect,
   }) async {
+    final reader = socketUserReader ?? SocketUserReader();
     final service = LogbookService._(
       logbook,
       senders,
       socket,
       await _bind(socket),
       uidOf,
-      socketUserReader ?? SocketUserReader(),
+      reader,
     );
     if (readSocket != null) {
-      service._readServer = await _bind(readSocket);
-      service._readSocket = readSocket;
-      service._readServer!.listen(service._serveReader);
+      final readServer = await _bind(readSocket);
+      if (othersMayConnect(readSocket)) {
+        await readServer.close();
+        await service._server.close();
+        for (final bound in [socket, readSocket]) {
+          if (bound.existsSync()) bound.deleteSync();
+        }
+        throw StateError(
+          'users outside its group may connect to ${readSocket.path}',
+        );
+      }
+      final reads = ReadSocket(_Readers(service), reader);
+      service
+        .._readServer = readServer
+        .._readSocket = readSocket
+        .._reads = reads;
+      readServer.listen(reads.serve);
     }
     service._load();
     service._healStarted();
@@ -402,11 +429,7 @@ final class LogbookService {
   Future<void> close() async {
     await _server.close();
     await _readServer?.close();
-    for (final subscriber in _subscribers.toList()) {
-      subscriber.dropped = true;
-      subscriber.socket.destroy();
-    }
-    _subscribers.clear();
+    _reads?.close();
     for (final socket in [_socket, ?_readSocket]) {
       if (socket.existsSync()) socket.deleteSync();
     }
@@ -574,21 +597,11 @@ final class LogbookService {
       _index(entry, header);
       _link(entry, header.previous);
       _own(entry, header, bytes);
-      // A trajectory's users are found before any subscriber passes the
-      // entry that assigns them, so its suit and loop user are sent it.
-      if (_trajectoryOf[entry] case final trajectory?
-          when trajectory.assignment == entry && !trajectory.uidsRecorded) {
-        trajectory
-          ..loopUser = _uid(trajectory.names.loopUser)
-          ..suit = _uid(trajectory.names.suit);
-      }
     } else {
       // Something else wrote to the logbook since: read it all back.
       _load();
     }
-    for (final subscriber in _subscribers.toList()) {
-      _pump(subscriber);
-    }
+    _reads?.added();
   }
 
   /// What [entry], just linked, does to who owns which chain: a
@@ -859,258 +872,182 @@ final class LogbookService {
       return 'failed ${e.message}';
     } finally {
       _load();
-      for (final subscriber in _subscribers.toList()) {
-        _pump(subscriber);
-      }
+      _reads?.added();
     }
     return 'ok ${entry.hex}';
   }
 }
 
-extension on LogbookService {
-  /// Reads one request line from a reader, then answers it. A reader only
-  /// ever reads: nothing it sends reaches [LogbookService._answer].
-  void _serveReader(Socket socket) {
-    final reading = _socketUserReader.read(socket);
-    final line = BytesBuilder();
-    var answered = false;
-    socket.listen(
-      (chunk) {
-        if (answered) return;
-        final nl = chunk.indexOf(0x0a);
-        line.add(nl < 0 ? chunk : Uint8List.sublistView(chunk, 0, nl));
-        if (nl < 0 && line.length <= 4096) return;
-        answered = true;
-        _read(
-          socket,
-          reading,
-          ascii.decode(line.takeBytes(), allowInvalid: true),
-        );
-      },
-      onDone: () => _drop(socket),
-      onError: (Object _) => _drop(socket),
-    );
-    socket.done.catchError((Object _) => _drop(socket));
-  }
+/// The read socket's way into the service: a [_ReaderView] for each reader,
+/// and read records written as the service's own entries.
+final class _Readers implements ReadableLogbook {
+  _Readers(this._service);
 
-  void _drop(Socket socket) {
-    _subscribers.removeWhere((subscriber) {
-      if (subscriber.socket != socket) return false;
-      subscriber.dropped = true;
+  final LogbookService _service;
+
+  @override
+  LogAsReaderSeesIt viewFor(UserId reader) =>
+      _ReaderView(_service, _service._senders._reads[reader]);
+
+  /// Adds [read] as a root naming the `started` entry of this run, so no
+  /// two runs' records are the same bytes.
+  @override
+  bool record(ReadRecord read) {
+    try {
+      _service._append(
+        read.kind,
+        null,
+        utf8.encode(
+          jsonEncode({'started': _service._lastStarted?.hex, ...read.fields}),
+        ),
+      );
       return true;
-    });
-    socket.destroy();
+    } on FileSystemException {
+      _service._load();
+      return false;
+    }
+  }
+}
+
+/// The logbook as a reader granted [_grant] may see it (null: nothing).
+/// The one place the read socket's answers are filtered: an entry is
+/// visible when [_grant] covers its kind, and an entry with no kind (no
+/// header, or lost bytes) only to a reader granted every kind.
+final class _ReaderView implements LogAsReaderSeesIt {
+  _ReaderView(this._service, this._grant);
+
+  final LogbookService _service;
+  final _KindsRead? _grant;
+
+  bool _visible(ObjectId entry) =>
+      _grant?.covers(switch (_service._at[entry]) {
+        final at? => _service._order[at].header.kind,
+        null => null,
+      }) ??
+      false;
+
+  @override
+  bool get grantsEveryKind => _grant is _EveryKind;
+
+  @override
+  bool grants(Kind kind) => _grant?.covers(kind) ?? false;
+
+  @override
+  EntryFeed feed(KindsAsked kinds) => _Feed(this, kinds);
+
+  @override
+  EntryFeed? feedAfter(KindsAsked kinds, ObjectId entry) {
+    final at = _service._at[entry];
+    if (at == null || !_visible(entry)) return null;
+    return _Feed(this, kinds)..pass(entry, at + 1);
   }
 
-  /// Sends [subscriber] the entries it wants from its place in the order, a
-  /// batch at a time, and the next batch only once the last has gone to the
-  /// reader: a reader that stops reading holds one batch here, no more. Says
-  /// `caught-up` the first time it reaches the end.
-  void _pump(_Subscriber subscriber) {
-    if (subscriber.sending || subscriber.dropped) return;
-    final socket = subscriber.socket;
-    var at = subscriber.nextIn(_at);
-    var batch = 0;
-    while (at < _order.length && batch < _Subscriber.batchBytes) {
-      final indexed = _order[at++];
-      subscriber.pass(indexed.entry, at);
-      if (!subscriber.wants(indexed.header.kind)) continue;
-      if (!_visible(subscriber.user, indexed.entry)) continue;
+  @override
+  ObjectId? get last {
+    final order = _service._order;
+    for (var at = order.length - 1; at >= 0; at--) {
+      if (_visible(order[at].entry)) return order[at].entry;
+    }
+    return null;
+  }
+
+  /// The chain's tip when the reader may see it; else the last entry on the
+  /// chain it may see, so an entry it may not see joining the chain changes
+  /// nothing it is told. A hole is in no order, so the chain of a hole alone
+  /// has [entry] as its last visible entry.
+  @override
+  ObjectId? tip(ObjectId entry) {
+    final start = _service._chainOf[entry];
+    if (start == null || !_visible(entry)) return null;
+    final tip = _service._tipOf[start]!;
+    if (_visible(tip)) return tip;
+    final order = _service._order;
+    for (var at = order.length - 1; at >= 0; at--) {
+      final e = order[at].entry;
+      if (_service._chainOf[e] == start && _visible(e)) return e;
+    }
+    return entry;
+  }
+
+  @override
+  GetAnswer get(ObjectId entry) {
+    final raw = _service._entries[entry];
+    if (raw == null || !_visible(entry)) return const NotHeld();
+    final Uint8List? bytes;
+    try {
+      bytes = _service.logbook.get(entry);
+    } on CorruptObject {
+      return const Unreadable(LostBytes.corrupt);
+    } on FileSystemException catch (e) {
+      return GetFailed(e.message.replaceAll('\n', ' '));
+    }
+    if (bytes == null) return const Unreadable(LostBytes.missing);
+    // The 96 bytes name the entry before this one in the whole logbook, so
+    // only a reader that may see every entry is sent them.
+    return Got(_seen(entry, _Header.parse(bytes), bytes), switch (_grant) {
+      _EveryKind() => raw,
+      _SomeKinds() || null => null,
+    });
+  }
+
+  SeenEntry _seen(ObjectId entry, _Header? header, Uint8List bytes) => (
+    id: entry,
+    kind: header?.kind,
+    previous: header?.previous,
+    trajectory: _service._trajectoryOf[_service._chainOf[entry]]?.id,
+    bytes: bytes,
+  );
+}
+
+/// A walk through the service's order for one subscription, sending the
+/// entries of [_kinds] its [_view] may see.
+final class _Feed implements EntryFeed {
+  _Feed(this._view, this._kinds);
+
+  final _ReaderView _view;
+  final KindsAsked _kinds;
+
+  /// The last entry passed, sent or not; null before the first.
+  ObjectId? _passed;
+
+  /// Where the entry after [_passed] was, for when the order is read back
+  /// without [_passed] in it.
+  var _next = 0;
+
+  /// Marks [entry], at [next] - 1 in the order, as passed.
+  void pass(ObjectId entry, int next) {
+    _passed = entry;
+    _next = next;
+  }
+
+  @override
+  SeenEntry? next() {
+    final service = _view._service;
+    final order = service._order;
+    // The order is read back whenever another process adds, so where to go
+    // on from is found by the last entry passed, not a position alone.
+    var at = switch (_passed) {
+      null => 0,
+      final passed => switch (service._at[passed]) {
+        final i? => i + 1,
+        null => _next,
+      },
+    };
+    while (at < order.length) {
+      final indexed = order[at++];
+      pass(indexed.entry, at);
+      if (!_kinds.wants(indexed.header.kind)) continue;
+      if (!_view._visible(indexed.entry)) continue;
       final Uint8List? bytes;
       try {
-        bytes = logbook.get(indexed.entry);
+        bytes = service.logbook.get(indexed.entry);
       } on CorruptObject {
         continue;
       }
-      if (bytes != null) {
-        final line = utf8.encode(
-          '${_entryLine(indexed.entry, indexed.header, bytes)}\n',
-        );
-        socket
-          ..add(line)
-          ..add(bytes);
-        batch += line.length + bytes.length;
-      }
-    }
-    if (at == _order.length && !subscriber.caughtUp) {
-      subscriber.caughtUp = true;
-      final head = _lastVisible(subscriber.user)?.hex ?? 'start';
-      final line = utf8.encode('caught-up $head\n');
-      socket.add(line);
-      batch += line.length;
-    }
-    if (batch == 0) return;
-    // Dart refuses an add while a flush is running, so nothing more is sent
-    // until this batch has gone.
-    subscriber.sending = true;
-    socket.flush().then((_) {
-      subscriber.sending = false;
-      _pump(subscriber);
-    }, onError: (Object _) => _drop(socket));
-  }
-
-  /// `entry <id> <kind> <previous> <length> <trajectory>` for [entry], whose
-  /// header is [header] (`-` for its kind and previous when it has none):
-  /// `<trajectory>` owns the entry's chain, `-` when none does.
-  String _entryLine(ObjectId entry, _Header? header, Uint8List bytes) =>
-      'entry ${entry.hex} ${header?.kind ?? '-'} '
-      '${header?.previous?.hex ?? '-'} ${bytes.length} '
-      '${_trajectoryOf[_chainOf[entry]]?.id.hex ?? '-'}';
-
-  /// Whether [user] may see [entry]. A user with a `reads:` line sees the
-  /// kinds it gives, on every trajectory, and nothing else; a user with none
-  /// sees the chains of the trajectories it is the loop user or suit of. The
-  /// two never mix, so every request is answered by one rule. Every answer
-  /// on the read socket goes through this, and an entry [user] may not see is
-  /// answered as one the logbook does not hold.
-  bool _visible(UserId user, ObjectId entry) {
-    if (_senders._reads[user] case final read?) {
-      return read.covers(switch (_at[entry]) {
-        final at? => _order[at].header.kind,
-        null => null,
-      });
-    }
-    return switch (_trajectoryOf[_chainOf[entry]]) {
-      final trajectory? =>
-        trajectory.loopUser == user || trajectory.suit == user,
-      null => false,
-    };
-  }
-
-  /// The last entry in the order [user] may see; null when there is none.
-  ObjectId? _lastVisible(UserId user) {
-    for (var at = _order.length - 1; at >= 0; at--) {
-      if (_visible(user, _order[at].entry)) return _order[at].entry;
+      if (bytes == null) continue;
+      return _view._seen(indexed.entry, indexed.header, bytes);
     }
     return null;
-  }
-
-  /// The last entry on the chain [start] begins that [user] may see; null
-  /// when there is none. A reader's tip, so an entry it may not see joining
-  /// the chain changes nothing it is told. The chain's tip itself when
-  /// [user] may see it, without looking further.
-  ObjectId? _visibleTip(UserId user, ObjectId start) {
-    final tip = _tipOf[start]!;
-    if (_visible(user, tip)) return tip;
-    for (var at = _order.length - 1; at >= 0; at--) {
-      final entry = _order[at].entry;
-      if (_chainOf[entry] == start && _visible(user, entry)) return entry;
-    }
-    return null;
-  }
-
-  /// Why [user] may not subscribe to [kinds] (null for every kind); null when
-  /// it may. A user with a `reads:` line is refused a kind that line does not
-  /// give it, rather than sent less than it asked for. A user with none, but
-  /// assigned to a trajectory, may ask for any kind and is sent what is on
-  /// its trajectories. Any other user is refused. As [_visible] decides.
-  String? _notGranted(UserId user, Set<Kind>? kinds) {
-    final read = _senders._reads[user];
-    if (read == null &&
-        _trajectories.values.any((t) => t.loopUser == user || t.suit == user)) {
-      return null;
-    }
-    if (kinds == null) {
-      return read is _EveryKind ? null : 'not-granted *';
-    }
-    for (final kind in kinds) {
-      if (!(read?.covers(kind) ?? false)) return 'not-granted $kind';
-    }
-    return null;
-  }
-
-  /// `get <entry>`, `tip <entry>`, or `subscribe <kinds> from <entry>`, from
-  /// the user in [reading]: `<kinds>` is `*` or names joined by commas, and
-  /// what comes after `from` is an entry, or `start` for the logbook's start.
-  /// A user the kernel did not name is refused with why.
-  void _read(Socket socket, SocketUserReading reading, String request) {
-    void refuse(String why) {
-      socket.add(utf8.encode('refused $why\n'));
-      socket.close();
-    }
-
-    final UserId user;
-    switch (reading) {
-      case UserRead(user: final read):
-        user = read;
-      case Unread(:final why):
-        return refuse('user unknown: $why');
-    }
-    switch (request.split(' ')) {
-      case ['get', final hex] when ObjectId.parse(hex) != null:
-        _get(socket, user, ObjectId.parse(hex)!);
-      case ['tip', final hex] when ObjectId.parse(hex) != null:
-        final entry = ObjectId.parse(hex)!;
-        final start = _chainOf[entry];
-        if (start == null || !_visible(user, entry)) {
-          return refuse('unknown $hex');
-        }
-        // A hole is in no order, so a chain of a hole alone has [entry] as
-        // its last visible entry.
-        final tip = _visibleTip(user, start) ?? entry;
-        socket.add(utf8.encode('tip ${tip.hex}\n'));
-        socket.close();
-      case ['subscribe', final kinds, 'from', final after]:
-        final from = _SubscribeFrom.parse(after);
-        final subscriber = _Subscriber.parse(socket, user, kinds);
-        if (subscriber == null || from == null) return refuse('not-a-request');
-        if (_notGranted(user, subscriber.kinds) case final why?) {
-          return refuse(why);
-        }
-        if (from case _FromAfter(:final entry)) {
-          final at = _at[entry];
-          if (at == null || !_visible(user, entry)) {
-            return refuse('unknown $after');
-          }
-          subscriber.pass(entry, at + 1);
-        }
-        // The backlog and the live entries are one walk through the order,
-        // so none is missed or sent twice.
-        _subscribers.add(subscriber);
-        _pump(subscriber);
-      case _:
-        refuse('not-a-request');
-    }
-  }
-
-  /// Sends [entry] as `subscribe` does, with the 96 bytes that record it in
-  /// hex after the trajectory, or `-` for a reader that may not see every
-  /// entry. The bytes alone prove themselves: they hash to [entry]. The 96
-  /// bytes name [entry] as their object, for a reader that also checks the
-  /// logbook's chain. An entry with
-  /// no header has `-` for its kind, which no kind can be. Otherwise one
-  /// line: `none` when the logbook holds no such entry, `unreadable` when
-  /// it does but its object is `missing` or `corrupt`, `failed` when the
-  /// object could not be read. An entry [user] may not see is `none`.
-  void _get(Socket socket, UserId user, ObjectId entry) {
-    void answer(String line) {
-      socket.add(utf8.encode('$line\n'));
-      socket.close();
-    }
-
-    final raw = _entries[entry];
-    if (raw == null || !_visible(user, entry)) {
-      return answer('none ${entry.hex}');
-    }
-    final Uint8List? bytes;
-    try {
-      bytes = logbook.get(entry);
-    } on CorruptObject {
-      return answer('unreadable ${entry.hex} corrupt');
-    } on FileSystemException catch (e) {
-      return answer('failed ${e.message.replaceAll('\n', ' ')}');
-    }
-    if (bytes == null) return answer('unreadable ${entry.hex} missing');
-    final header = _Header.parse(bytes);
-    // The 96 bytes name the entry before this one in the whole logbook, so
-    // only a reader that may see every entry is sent them.
-    final hex = _senders._reads[user] is _EveryKind
-        ? raw.map((b) => b.toRadixString(16).padLeft(2, '0')).join()
-        : '-';
-    socket
-      ..add(utf8.encode('${_entryLine(entry, header, bytes)} $hex\n'))
-      ..add(bytes)
-      ..close();
   }
 }
 
@@ -1120,88 +1057,6 @@ final class _Indexed {
 
   final ObjectId entry;
   final _Header header;
-}
-
-/// [user], subscribed to [kinds] (null for every kind) on [socket], and how
-/// far through the logbook's order it has been sent.
-final class _Subscriber {
-  _Subscriber(this.socket, this.user, this.kinds);
-
-  /// About how many bytes are sent before waiting for the reader to take them.
-  static const batchBytes = 64 << 10;
-
-  final Socket socket;
-  final UserId user;
-  final Set<Kind>? kinds;
-
-  /// The last entry passed, sent or not wanted; null before the first.
-  ObjectId? _passed;
-
-  /// Where the entry after [_passed] was, for when the order is read back
-  /// without [_passed] in it.
-  var _next = 0;
-
-  /// Whether a batch is on its way to the reader.
-  var sending = false;
-
-  var caughtUp = false;
-
-  /// Whether the reader has gone: nothing more is sent.
-  var dropped = false;
-
-  /// Marks [entry], at [next] - 1 in the order, as passed.
-  void pass(ObjectId entry, int next) {
-    _passed = entry;
-    _next = next;
-  }
-
-  /// Where in the order to go on from, by where [at] puts the last entry
-  /// passed: the order is read back whenever another process adds, so a
-  /// position alone could drift.
-  int nextIn(Map<ObjectId, int> at) => switch (_passed) {
-    null => 0,
-    final passed => switch (at[passed]) {
-      final i? => i + 1,
-      null => _next,
-    },
-  };
-
-  /// `*`, or kind names joined by commas; null when any name is no kind.
-  static _Subscriber? parse(Socket socket, UserId user, String kinds) {
-    if (kinds == '*') return _Subscriber(socket, user, null);
-    final read = <Kind>{};
-    for (final name in kinds.split(',')) {
-      final kind = Kind.read(name);
-      if (kind == null) return null;
-      read.add(kind);
-    }
-    return _Subscriber(socket, user, read);
-  }
-
-  bool wants(Kind kind) => kinds?.contains(kind) ?? true;
-}
-
-/// Where a subscription starts: the logbook's start, or just after an entry.
-sealed class _SubscribeFrom {
-  const _SubscribeFrom();
-
-  /// `start`, or an entry's id; null when [word] is neither.
-  static _SubscribeFrom? parse(String word) => word == 'start'
-      ? const _FromStart()
-      : switch (ObjectId.parse(word)) {
-          final entry? => _FromAfter(entry),
-          null => null,
-        };
-}
-
-final class _FromStart extends _SubscribeFrom {
-  const _FromStart();
-}
-
-final class _FromAfter extends _SubscribeFrom {
-  const _FromAfter(this.entry);
-
-  final ObjectId entry;
 }
 
 /// The id of a trajectory, which only one

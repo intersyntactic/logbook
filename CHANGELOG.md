@@ -3,12 +3,12 @@
 ## 0.7.0
 
 - **The read socket checks who is reading.** It reads the reader's user from
-  the kernel, as the write socket does, and sends only what that user may
-  see: kinds a new `reads: <user> <kinds>` line in the sender table gives it
-  (`*` for every kind), or entries on a trajectory it is the loop user or
-  suit of. Breaking: a reader no `reads:` line names and assigned to no
-  trajectory now gets `refused not-granted <kind>`, so every reader of a
-  0.6 logbook needs a `reads:` line before this one is deployed.
+  the kernel, as the write socket does, and sends only the kinds a new
+  `reads: <user> <kinds>` line in the sender table gives it (`*` for every
+  kind). Breaking: a reader no `reads:` line names reads nothing, and a
+  subscription naming a kind not given is refused whole
+  (`refused not-granted <kind>`), so every reader of a 0.6 logbook needs a
+  `reads:` line before this one is deployed.
 - An entry the reader may not see is answered as one not held: `get` says
   `none`, `tip` and `subscribe … from` say `refused unknown`. `caught-up`
   and `tip` name the last entry the reader may see, not the logbook's head
@@ -16,18 +16,24 @@
 - `get` sends the 96 bytes that record an entry only to a reader whose
   `reads:` line is `*`, and `-` to any other: they name the entry before it
   in the whole logbook.
-- A user with a `reads:` line is refused a kind that line does not give it,
-  even when it is also assigned to a trajectory: a `reads:` line replaces
-  the trajectory grant on every request.
 - A user the kernel cannot name is refused on the read socket
   (`refused user unknown: <why>`).
+- **Reads are recorded**, in two kinds the service writes and no sender
+  table may name: `read-accepted`, one per accepted subscription, and
+  `read-refused`, counted per user and refusal and written at counts 1, 2,
+  4, 8 and so on. A reader of every kind now sees these, and its
+  `caught-up` names its own subscription's record.
+- **The service refuses to start if its read socket gives others write**,
+  which on Linux is what connecting takes.
+- Everything the read socket says is written by its own library, which
+  reaches the logbook only through one reader's view of it.
 - The write socket refuses an entry on a trajectory's chain its sender may
   not extend before naming that chain's tip, where it used to answer
   `refused not-tip <tip>` first.
 - Rolling back to 0.6 needs the `reads:` lines taken out of the table: 0.6
   does not start with them.
 - **The code hash changes**:
-  `f90ce512d1e3e6b7d2868d4c120c0630035524755d1896f853a724b37815b39a`.
+  `3f9e23349fbfaf0e503c5db2095f8737fa0419110dfcb11d25a91397f846da1c`.
 
 ## 0.6.2
 

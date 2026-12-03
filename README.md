@@ -357,34 +357,62 @@ closes it after `tip` and `get`.
 
 The service reads the reader's user from the socket, as it does a
 sender's, and a user the kernel cannot name is refused
-(`refused user unknown: <why>`). A user may see an entry when either:
+(`refused user unknown: <why>`). A user may see an entry when a `reads:`
+line in the sender table gives it the entry's kind. Any kind the logbook
+holds can be given, `started` among them; `*` alone gives every kind, and
+lets `get` and `tip` reach entries with no header or whose bytes are lost,
+which `subscribe` never sends:
 
-- a `reads:` line in the sender table gives it the entry's kind, on every
-  trajectory. Any kind the logbook holds can be given, `started` among them;
-  `*` alone gives every kind, and lets `get` and `tip` reach entries with no
-  header or whose bytes are lost, which `subscribe` never sends:
+    reads: airlock event-admitted-to-mission users-assigned-to-trajectory
+    reads: backup *
 
-      reads: airlock event-admitted-to-mission users-assigned-to-trajectory
-      reads: backup *
+A user no `reads:` line names reads nothing, whatever trajectory it is
+the loop user or suit of. Several `reads:` lines for one user add up.
 
-- or the entry is on a chain of a trajectory whose loop user or suit it is.
-  An entry that names its trajectory only in its contents has `-` for its
-  trajectory (above), so this does not give it; neither does a trajectory's
-  `users-assigned-uids`, which roots a chain of its own. A suit that needs
-  those needs a `reads:` line.
+An entry a user may not see is answered as one the logbook does not hold:
+`get` says `none`, `tip` and `subscribe … from` say `refused unknown`, and
+`caught-up` and `tip` name the last entry it may see, so an entry it may
+not see changes nothing it is told. A subscription naming a kind the
+user's `reads:` lines do not give it is refused whole
+(`refused not-granted <kind>`, or `not-granted *`), never quietly sent
+less than it asked for.
 
-Everything the read socket answers goes through that one rule. An entry a
-user may not see is answered as one the logbook does not hold: `get` says
-`none`, `tip` and `subscribe … from` say `refused unknown`, and `caught-up`
-and `tip` name the last entry it may see, so an entry it may not see
-changes nothing it is told. A user with a `reads:` line is refused a kind
-that line does not give it (`refused not-granted <kind>`, or
-`not-granted *`) rather than quietly sent less than it asked for. The two
-grants never mix: a user with a `reads:` line reads by that line alone, on
-`subscribe`, `get` and `tip`, even when it is also assigned to a trajectory.
-A user with no `reads:` line but assigned to a trajectory may subscribe to
-any kinds and is sent those on its trajectories, including trajectories
-since closed. Any other user is refused.
+The rule is in one place. Everything the read socket says is written by
+`lib/src/read_socket.dart`, a library that cannot reach the service's
+entries, chains or order: it holds only the logbook as one reader may see
+it (`LogAsReaderSeesIt`), whose few members each answer from the entries
+that reader may see.
+
+### Reads it records
+
+The service writes two kinds of its own, which no sender table may name.
+Each is a root, its body a JSON object naming the run's `started` entry:
+
+- `read-accepted`, one per accepted subscription: `subscription` (the
+  how-manyth since the service started), `user`, `kinds` (`*` or a list)
+  and `from` (`start` or an entry).
+- `read-refused`, a refusal: `user` (null when the kernel named none),
+  `refused` (`user-unknown`, `not-a-request`, `not-granted` with its
+  `kind`, or `unknown`), and `count`. Refusals are counted per user and
+  refusal since the service started, and recorded when the count reaches 1,
+  2, 4, 8 and so on, so a reader refused in a loop adds about twenty
+  entries a million attempts. An `unknown` is counted without its entry, so
+  asking for many ids is one count. A `get` answered `none` counts as an
+  `unknown` too: the reader cannot tell an entry it may not see from one
+  the logbook does not hold, and the record does not either.
+
+`get` and `tip` that are answered are not recorded, nor is each entry
+sent: a subscription already says who reads what from where, and a record
+per `get` could feed itself through a reader that `get`s what it is sent.
+
+### The read socket's mode
+
+After binding the read socket and before listening on it, the service
+refuses to start if users outside the socket's owner and group may
+connect: connecting to a Unix socket takes write permission, so if its
+mode gives others write. Under systemd, `UMask=0007` makes the socket
+`770`. The check sees the mode, not which group the socket is in: that
+stays the deploy's to check.
 
 The write socket refuses an entry on a chain its sender may not extend
 (`not-owner`, `mission-ended`, `trajectory-closed`) before it would name
