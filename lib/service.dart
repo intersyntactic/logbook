@@ -128,9 +128,10 @@ final class SenderTable {
 
   final Map<UserId, _KindsRead> _reads;
 
-  /// The one user every trajectory is assigned, when a `one-user:` line
-  /// gives one.
-  final UserId? _oneUser;
+  /// The one user every trajectory is assigned, as the `one-user:` line
+  /// names it, when there is one. Kept as named, so the service looks it up
+  /// the way it looks up an assignment's users.
+  final String? _oneUser;
 
   static const _attachingLabel = 'attaching:';
   static const _readsLabel = 'reads:';
@@ -150,7 +151,7 @@ final class SenderTable {
     final kinds = <UserId, Set<Kind>>{};
     final attaching = <Kind>{};
     final reads = <UserId, _KindsRead>{};
-    UserId? oneUser;
+    String? oneUser;
     final lines = utf8.decode(bytes).split('\n');
     for (var n = 0; n < lines.length; n++) {
       final words = lines[n].trim().split(RegExp(r'\s+'));
@@ -193,10 +194,10 @@ final class SenderTable {
         if (oneUser != null) {
           throw FormatException('line ${n + 1}: one-user: given twice');
         }
-        oneUser = uidOf(words[1]);
-        if (oneUser == null) {
+        if (uidOf(words[1]) == null) {
           throw FormatException('line ${n + 1}: no user ${words[1]}');
         }
+        oneUser = words[1];
         continue;
       }
       final user = uidOf(words.first);
@@ -824,7 +825,11 @@ final class LogbookService {
     if (loopUser == null) return 'no-user ${a.loopUser}';
     final suit = _uid(a.suit);
     if (suit == null) return 'no-user ${a.suit}';
-    final one = _senders._oneUser;
+    // The line's user, looked up as the assignment's are, so both sides of
+    // the comparison come from one lookup.
+    final oneName = _senders._oneUser;
+    final one = oneName == null ? null : _uid(oneName);
+    if (oneName != null && one == null) return 'no-user $oneName';
     if (one != null) {
       if (loopUser != one) return 'not-one-user ${a.loopUser}';
       if (suit != one) return 'not-one-user ${a.suit}';
