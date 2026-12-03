@@ -60,6 +60,8 @@ abstract interface class LogAsReaderSeesIt {
 abstract interface class EntryFeed {
   /// The next entry for the reader; null when it has been sent every one the
   /// logbook holds now. Called again after an add, it goes on from there.
+  /// Throws a [FileSystemException] when the next entry's bytes cannot be
+  /// read.
   SeenEntry? next();
 }
 
@@ -185,8 +187,9 @@ final class GetFailed extends GetAnswer {
 }
 
 /// Why a read is refused. Two refusals are equal when they are counted
-/// together: a refusal naming an entry is counted without it, so a reader
-/// probing many ids is one count.
+/// together, which is by case alone: nothing a reader chooses (an entry's
+/// id, a kind's name) is part of the count, so a reader cannot make a new
+/// count, and a new record, by choosing a new one.
 sealed class ReadRefusal {
   const ReadRefusal();
 
@@ -255,11 +258,13 @@ final class NotGranted extends ReadRefusal {
   @override
   Map<String, Object> get detail => {'kind': '${kind ?? '*'}'};
 
+  /// Counted without its kind: any name can be a kind, so a reader naming
+  /// new ones would otherwise write a record per name.
   @override
-  bool operator ==(Object other) => other is NotGranted && other.kind == kind;
+  bool operator ==(Object other) => other is NotGranted;
 
   @override
-  int get hashCode => Object.hash(NotGranted, kind);
+  int get hashCode => (NotGranted).hashCode;
 }
 
 /// An entry the reader may not see, or one the logbook does not hold.
@@ -359,15 +364,25 @@ final class ReadSocket {
   final _refusals = <(UserId?, ReadRefusal), int>{};
   var _accepted = 0;
 
+  /// Every connection not yet dropped, subscribed or not.
+  final _connections = <Socket>{};
+
+  /// Whether [close] has run: nothing more is answered, so nothing more is
+  /// recorded in a logbook that may be closed.
+  var _closed = false;
+
   /// Reads one request line from a reader, then answers it. A reader only
-  /// ever reads: nothing it sends is written to the logbook.
+  /// ever reads: what it sends is never written to the logbook, though the
+  /// service may record that it read.
   void serve(Socket socket) {
+    if (_closed) return socket.destroy();
+    _connections.add(socket);
     final reading = _socketUserReader.read(socket);
     final line = BytesBuilder();
     var answered = false;
     socket.listen(
       (chunk) {
-        if (answered) return;
+        if (answered || _closed) return;
         final nl = chunk.indexOf(0x0a);
         line.add(nl < 0 ? chunk : Uint8List.sublistView(chunk, 0, nl));
         if (nl < 0 && line.length <= 4096) return;
@@ -391,16 +406,22 @@ final class ReadSocket {
     }
   }
 
-  /// Ends every subscription.
+  /// Ends every connection, subscribed or still sending its request, and
+  /// answers nothing after.
   void close() {
-    for (final subscription in _subscriptions.toList()) {
+    _closed = true;
+    for (final subscription in _subscriptions) {
       subscription.dropped = true;
-      subscription.socket.destroy();
     }
     _subscriptions.clear();
+    for (final socket in _connections.toList()) {
+      socket.destroy();
+    }
+    _connections.clear();
   }
 
   void _drop(Socket socket) {
+    _connections.remove(socket);
     _subscriptions.removeWhere((subscription) {
       if (subscription.socket != socket) return false;
       subscription.dropped = true;
@@ -521,7 +542,18 @@ final class ReadSocket {
     var batch = 0;
     var end = false;
     while (batch < batchBytes) {
-      final seen = subscription.feed.next();
+      final SeenEntry? seen;
+      try {
+        seen = subscription.feed.next();
+      } on FileSystemException catch (e) {
+        // An entry the reader is owed cannot be read: say so and end the
+        // subscription, rather than skip it and send the rest.
+        socket.add(utf8.encode('failed ${e.message.replaceAll('\n', ' ')}\n'));
+        subscription.dropped = true;
+        _subscriptions.remove(subscription);
+        socket.close();
+        return;
+      }
       if (seen == null) {
         end = true;
         break;

@@ -144,7 +144,10 @@ final class SenderTable {
       if (words.first == _attachingLabel) {
         for (final word in words.skip(1)) {
           final kind = Kind.parse(word);
-          if (kind == null || OwnershipKind.of(kind) != null) {
+          if (kind == null ||
+              OwnershipKind.of(kind) != null ||
+              kind == ReadRecord.acceptedKind ||
+              kind == ReadRecord.refusedKind) {
             throw FormatException('line ${n + 1}: $word cannot attach');
           }
           attaching.add(kind);
@@ -382,28 +385,46 @@ final class LogbookService {
       reader,
     );
     if (readSocket != null) {
-      final readServer = await _bind(readSocket);
-      if (othersMayConnect(readSocket)) {
-        await readServer.close();
+      // Closes what this start bound, and only that: a read socket another
+      // service listens on is left alone.
+      Future<void> unbind(ServerSocket? readServer) async {
         await service._server.close();
-        for (final bound in [socket, readSocket]) {
-          if (bound.existsSync()) bound.deleteSync();
-        }
+        if (socket.existsSync()) socket.deleteSync();
+        if (readServer == null) return;
+        await readServer.close();
+        if (readSocket.existsSync()) readSocket.deleteSync();
+      }
+
+      final ServerSocket readServer;
+      try {
+        readServer = await _bind(readSocket);
+      } on Object {
+        await unbind(null);
+        rethrow;
+      }
+      if (othersMayConnect(readSocket)) {
+        await unbind(readServer);
         throw StateError(
           'users outside its group may connect to ${readSocket.path}',
         );
       }
-      final reads = ReadSocket(_Readers(service), reader);
       service
         .._readServer = readServer
         .._readSocket = readSocket
-        .._reads = reads;
-      readServer.listen(reads.serve);
+        .._reads = ReadSocket(_Readers(service), reader);
     }
     service._load();
     service._healStarted();
     service._append(Kind.started, service._lastStarted, senders.bytes);
     service._recordMissingUids();
+    // Readers are answered only once this run's `started` exists, which
+    // every read record names.
+    if ((service._readServer, service._reads) case (
+      final server?,
+      final reads?,
+    )) {
+      server.listen(reads.serve);
+    }
     service._server.listen(service._serve);
     return service;
   }
@@ -673,14 +694,15 @@ final class LogbookService {
   }
 
   /// Why [user] may not extend a chain [trajectory] owns; null when it may,
-  /// or no trajectory owns it.
+  /// or no trajectory owns it. Ownership first, so only the chain's owner is
+  /// told its mission or trajectory.
   String? _owned(UserId user, _Trajectory? trajectory) => switch (trajectory) {
     null => null,
+    _ when trajectory.loopUser != user => 'not-owner',
     _ when _endedMissions.contains(trajectory.mission) =>
       'mission-ended ${trajectory.mission.hex}',
     _ when _closedTrajectories.contains(trajectory.id) =>
       'trajectory-closed ${trajectory.id.hex}',
-    _ when trajectory.loopUser != user => 'not-owner',
     _ => null,
   };
 
@@ -902,8 +924,11 @@ final class _Readers implements ReadableLogbook {
         ),
       );
       return true;
-    } on FileSystemException {
+    } on FileSystemException catch (e) {
       _service._load();
+      // A record the logbook promises but could not write is said where
+      // the operator looks, not only to the reader.
+      stderr.writeln('is_logbook service: a ${read.kind} was not recorded: $e');
       return false;
     }
   }

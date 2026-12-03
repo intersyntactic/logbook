@@ -29,11 +29,16 @@
   reaches the logbook only through one reader's view of it.
 - The write socket refuses an entry on a trajectory's chain its sender may
   not extend before naming that chain's tip, where it used to answer
-  `refused not-tip <tip>` first.
+  `refused not-tip <tip>` first. A sender that does not own a chain is
+  told `not-owner` even when the chain's mission ended or its trajectory
+  closed: only its owner is told `mission-ended <id>` or
+  `trajectory-closed <id>`.
+- A subscription whose next entry cannot be read ends with `failed <why>`
+  instead of stopping the service.
 - Rolling back to 0.6 needs the `reads:` lines taken out of the table: 0.6
   does not start with them.
 - **The code hash changes**:
-  `3f9e23349fbfaf0e503c5db2095f8737fa0419110dfcb11d25a91397f846da1c`.
+  `5e125b1923532300e46d2765d509b53b5bcc0c9c475883f1c12b38dfe7646263`.
 
 ## 0.6.2
 

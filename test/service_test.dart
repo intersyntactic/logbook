@@ -303,6 +303,19 @@ void main() {
       expect(object(2), contains('"refused":"not-a-request"'));
     });
 
+    test('ends a subscription with failed when an entry it is owed cannot be '
+        'read, rather than skip it', () async {
+      final a = ok(await send(socket, 'turn\n-\na'));
+      final object = File(
+        '${dir.path}/objects/${a.substring(0, 2)}/${a.substring(2)}',
+      );
+      Process.runSync('chmod', ['000', object.path]);
+      addTearDown(() => Process.runSync('chmod', ['644', object.path]));
+      final reader = await Reader.open(readSocket, 'subscribe turn from start');
+      expect(await reader.next(), startsWith('failed '));
+      expect(await reader.next(), isNull);
+    });
+
     test('a closing service ends its subscribers', () async {
       final reader = await Reader.open(readSocket, 'subscribe turn from start');
       expect(await reader.next(), startsWith('caught-up '));
@@ -890,10 +903,9 @@ void main() {
           await send(socket, 'turn\n$t\nx'),
           'refused mission-ended $mission1',
         );
-        expect(
-          await send(socket, 'turn\n$b\nx'),
-          'refused mission-ended $mission1',
-        );
+        // b's chain is 9002's: a sender that does not own it is not told
+        // its mission, ended or not.
+        expect(await send(socket, 'turn\n$b\nx'), 'refused not-owner');
         expect(await send(socket, 'turn\n$c\nx'), 'refused not-owner');
         // Ended twice changes nothing.
         ok(await end(mission1));
@@ -1507,6 +1519,31 @@ void main() {
         expect(await readAs(5002, 'tip $t2'), 'tip $t2');
       });
 
+      test('several reads: lines for one user add up, and * on any of them '
+          'is every kind', () async {
+        await startReading(
+          '5001 turn witnessed\nreads: 5002 turn\nreads: 5002 witnessed\n',
+        );
+        final got = await subscribeAs(
+          5002,
+          'subscribe turn,witnessed from start',
+        );
+        expect(got.map(hashOf), [t, w, null]);
+        expect(
+          await readAs(5002, 'subscribe * from start'),
+          'refused not-granted *',
+        );
+        await startReading(
+          '5001 turn witnessed\nreads: 5002 turn\nreads: 5002 *\n'
+          'reads: 5002 witnessed\n',
+        );
+        final every = await subscribeAs(5002, 'subscribe * from start');
+        expect(
+          every.whereType<Frame>().map((f) => f.kind),
+          contains('started'),
+        );
+      });
+
       test('a reads: line can give started alone', () async {
         await startReading('5001 turn\nreads: 5002 started\n');
         final got = await subscribeAs(5002, 'subscribe started from start');
@@ -1722,15 +1759,73 @@ void main() {
       test('refusals naming entries are counted together, without the ids, '
           'so probing many ids adds few records', () async {
         final before = count();
-        for (var i = 0; i < 8; i++) {
-          final id = ObjectId.of(bytesOf('probe $i')).hex;
+        final ids = [
+          for (var i = 0; i < 8; i++) ObjectId.of(bytesOf('probe $i')).hex,
+        ];
+        for (final id in ids) {
           expect(await readAs(5002, 'get $id'), 'none $id');
           expect(await readAs(5002, 'tip $id'), 'refused unknown $id');
         }
         // Sixteen refusals of one kind: records at 1, 2, 4, 8 and 16.
         expect(count(), before + 5);
-        expect(object(count()), isNot(contains('probe')));
+        for (var n = before + 1; n <= count(); n++) {
+          for (final id in ids) {
+            expect(object(n), isNot(contains(id)));
+          }
+        }
         expect(record(count(), 'read-refused'), containsPair('count', 16));
+      });
+
+      test('kinds a reader is refused are counted together, so naming new '
+          'kinds adds few records', () async {
+        final before = count();
+        for (var i = 0; i < 8; i++) {
+          expect(
+            await readAs(5002, 'subscribe made-up-$i from start'),
+            'refused not-granted made-up-$i',
+          );
+        }
+        // Eight refusals of one kind: records at 1, 2, 4 and 8, each naming
+        // the kind it was written for.
+        expect(count(), before + 4);
+        expect(record(count(), 'read-refused'), {
+          'started': startedOfThisRun(),
+          'user': 5002,
+          'refused': 'not-granted',
+          'kind': 'made-up-7',
+          'count': 8,
+        });
+      });
+
+      test('a reader that sends its request after the service closed is '
+          'answered nothing, and nothing is recorded', () async {
+        user = 5002;
+        final late = await Socket.connect(
+          InternetAddress(readSocket.path, type: InternetAddressType.unix),
+          0,
+        );
+        // The service has accepted it before it closes.
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        final held = count();
+        await service.close();
+        // The service may already have ended the connection: then the
+        // write itself fails, which is answering nothing too.
+        try {
+          late.add(bytesOf('subscribe started from start\n'));
+          await late.flush();
+        } on SocketException {
+          // Ended before the request could be sent.
+        }
+        final answer = BytesBuilder();
+        await late
+            .forEach(answer.add)
+            .timeout(const Duration(seconds: 5))
+            .catchError((Object _) {});
+        late.destroy();
+        expect(answer.takeBytes(), isEmpty);
+        service = await start('$me turn\n');
+        // Its start is the only entry since.
+        expect(count(), held + 1);
       });
 
       test('a user the kernel cannot name is recorded as no user', () async {
@@ -1768,6 +1863,30 @@ void main() {
         }
       });
     });
+  });
+
+  test('a read socket another service listens on stops the start, which '
+      'unbinds its own write socket and leaves the other service be', () async {
+    final otherDir = Directory.systemTemp.createTempSync('service_test_other');
+    final otherSocket = File('${otherDir.path}.sock');
+    final logbook = Logbook.open(otherDir)!;
+    addTearDown(() {
+      logbook.close();
+      otherDir.deleteSync(recursive: true);
+    });
+    await expectLater(
+      LogbookService.start(
+        logbook,
+        SenderTable.parse(bytesOf(withReader('$me turn\n'))),
+        otherSocket,
+        readSocket: readSocket,
+      ),
+      throwsStateError,
+    );
+    expect(otherSocket.existsSync(), isFalse);
+    final reader = await Reader.open(readSocket, 'subscribe turn from start');
+    expect(await reader.next(), startsWith('caught-up '));
+    await reader.close();
   });
 
   group('the read socket open to others', () {
@@ -1867,6 +1986,8 @@ void main() {
         'attaching: mission-ended\n',
         'attaching: trajectory-closed\n',
         'attaching: started\n',
+        'attaching: read-accepted\n',
+        'attaching: read-refused\n',
       ]) {
         expect(
           () => SenderTable.parse(bytesOf(bad)),

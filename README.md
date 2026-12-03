@@ -333,7 +333,10 @@ it. A reader sends one line:
   parent is on one. So a reader learns which trajectory an entry is on
   without walking `previous` links, and needs only the kinds it uses. An
   entry that names its trajectory only in its contents (an outcome, an
-  admission) has `-`.
+  admission) has `-`. The subscription is answered `failed <why>` instead,
+  and closed, when the service cannot record it (below), and ends with
+  `failed <why>` when an entry it is owed cannot be read: never with that
+  entry skipped.
 - `tip <entry>`: answered `tip <id>`, the last entry on that entry's chain
   the reader may see (below), which for a reader that sees the whole chain
   is its tip.
@@ -407,10 +410,13 @@ per `get` could feed itself through a reader that `get`s what it is sent.
 
 ### The read socket's mode
 
-After binding the read socket and before listening on it, the service
-refuses to start if users outside the socket's owner and group may
-connect: connecting to a Unix socket takes write permission, so if its
-mode gives others write. Under systemd, `UMask=0007` makes the socket
+After binding the read socket and before answering anyone on it, the
+service refuses to start if users outside the socket's owner and group
+may connect: connecting to a Unix socket takes write permission, so if
+its mode gives others write. Binding also listens, so a connection can
+arrive in that moment; it is closed unanswered. Setting the mode instead
+would need `chmod` after the bind, with the socket open to others until it
+runs: the mode has to be right when the socket is made. Under systemd, `UMask=0007` makes the socket
 `770`. The check sees the mode, not which group the socket is in: that
 stays the deploy's to check.
 
@@ -427,7 +433,11 @@ table, so the logbook shows who could read what, and when.
 What this does not hide: an entry's previous, which is in its bytes, can
 name an entry the reader may not see, and an entry whose bytes can be
 guessed can be confirmed by hashing a guess. The write socket still names
-tips and duplicates to senders.
+tips and duplicates to senders. How long an answer takes is not hidden
+either: `tip`, `caught-up` and a subscription step over the entries a
+reader may not see one by one, so a reader timing them can estimate how
+many there are, though never what they say. The mode check sees the mode
+bits, not a POSIX ACL that lets others write.
 
 ## What it imports
 
