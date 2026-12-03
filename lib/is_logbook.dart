@@ -82,12 +82,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:is_content_id/is_content_id.dart';
 import 'package:is_logbook_format/is_logbook_format.dart';
 
 import 'code_hash.dart' as code_hash;
 import 'code_hash.dart' show CodeFolder, measuredCodeHash;
-
-export 'package:is_logbook_format/is_logbook_format.dart' hide Kind;
 
 export 'code_hash.dart';
 

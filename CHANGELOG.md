@@ -44,8 +44,16 @@
 - A read request over 4096 bytes is refused without being parsed.
 - Rolling back to 0.6 needs the `reads:` lines taken out of the table: 0.6
   does not start with them.
+- **Breaking: no more re-exports.** `is_logbook.dart` no longer exports
+  `is_logbook_format`, and `service.dart` no longer exports `Kind`,
+  `SocketUserReader` or `UserId`. A program that names a type imports the
+  package that defines it: `is_content_id` for `ObjectId`, `FileSetId` and
+  `Sha256Name`, `is_logbook_format` for `Kind`, `LogbookEntry` and
+  `EntryHash`, `is_unix_socket_user_check` for `UserId` and
+  `SocketUserReader`.
+- Depends on `is_logbook_format` ^0.2.0.
 - **The code hash changes**:
-  `e2c9b0e516738c47df2e3e0da048672cbe5b73f5f0c44afc7d3eda2616981d56`.
+  `0138db695608d67eddbec4f4c816cdfde7fdaf01b373f27928d41c5f23bec2be`.
 
 ## 0.6.2
 

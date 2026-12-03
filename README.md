@@ -446,13 +446,14 @@ bits, not a POSIX ACL that lets others write.
 
 ## What it imports
 
-`dart:convert`, `dart:io`, `dart:isolate`, `dart:typed_data` and
+`dart:convert`, `dart:io`, `dart:isolate`, `dart:typed_data`,
 [`is_logbook_format`](https://pub.dev/packages/is_logbook_format), which
 holds the entry's bytes (`LogbookEntry`, `EntryHash`) and `Kind`, and
-re-exports [`is_content_id`](https://pub.dev/packages/is_content_id), which
-holds `ObjectId`, `FileSetId` and the sha256 every name is made with. The
-logbook re-exports both, and their code is in the code hash, so a new
-version of either changes the hash.
+[`is_content_id`](https://pub.dev/packages/is_content_id), which holds
+`ObjectId`, `FileSetId` and the sha256 every name is made with. Their code
+is in the code hash, so a new version of either changes the hash. The
+logbook re-exports neither: a program that names `ObjectId` or `Kind`
+depends on and imports the package that defines it.
 
 A program that only talks to the service should depend on
 `is_logbook_format` (or
