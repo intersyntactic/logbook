@@ -18,6 +18,9 @@
   `decisionOnAction`, so `bin/ownership_kinds` prints two more kinds and a
   sender table listing either on an `attaching:` line is refused.
 - Takes, the read allow-list and `not-yet` come in later parts.
+- Moves is_logbook_format to `^0.2.3`, for `DecisionBody` and the dispatch
+  kinds.
+- **The code hash changes**: `3ca2d4f58b26857b6a7fb5210ebe125a5478f9b17c1c08f41fa140e7f921123c`.
 
 ## 0.8.0
 

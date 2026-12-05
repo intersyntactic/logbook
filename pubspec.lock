@@ -156,12 +156,11 @@ packages:
   is_logbook_format:
     dependency: "direct main"
     description:
-      path: "."
-      ref: c8ece80981bf91c377a9cac6f7fbaf00a28bb219
-      resolved-ref: c8ece80981bf91c377a9cac6f7fbaf00a28bb219
-      url: "https://github.com/intersyntactic/logbook_format.git"
-    source: git
-    version: "0.2.1"
+      name: is_logbook_format
+      sha256: "9b700d5bfb296d566240da184c705a01f6c8e1cf36ffad0a131dfd035bdd6165"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.2.3"
   is_unix_socket_user_check:
     dependency: "direct main"
     description:

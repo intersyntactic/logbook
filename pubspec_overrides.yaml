@@ -1,6 +1,0 @@
-# Format PR 4 (0.2.1) until it is published; removed before this merges.
-dependency_overrides:
-  is_logbook_format:
-    git:
-      url: https://github.com/intersyntactic/logbook_format.git
-      ref: c8ece80981bf91c377a9cac6f7fbaf00a28bb219
