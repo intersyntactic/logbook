@@ -427,45 +427,32 @@ final class LogbookService {
       uidOf,
       reader,
     );
-    if (readSocket != null) {
-      // Closes what this start bound, and only that: a read socket another
-      // service listens on is left alone.
-      Future<void> unbind(ServerSocket? readServer) async {
-        await service._server.close();
-        if (socket.existsSync()) socket.deleteSync();
-        if (readServer == null) return;
-        await readServer.close();
-        if (readSocket.existsSync()) readSocket.deleteSync();
-      }
-
-      final ServerSocket readServer;
-      try {
-        readServer = await _bind(readSocket);
-      } on Object {
-        await unbind(null);
-        rethrow;
-      }
-      if (othersMayConnect(readSocket)) {
-        await unbind(readServer);
-        throw StateError(
-          'users outside its group may connect to ${readSocket.path}',
-        );
-      }
-      service
-        .._readServer = readServer
-        .._readSocket = readSocket
-        .._reads = ReadSocket(_Readers(service), reader);
-    }
+    // Everything after the first bind fails into one place, which closes
+    // what this start bound and only that: a read socket another service
+    // listens on is never bound here, so it is left alone. Nothing listens
+    // yet, so unbinding answers no one.
+    ServerSocket? readServer;
     try {
+      if (readSocket != null) {
+        final bound = readServer = await _bind(readSocket);
+        if (othersMayConnect(readSocket)) {
+          throw StateError(
+            'users outside its group may connect to ${readSocket.path}',
+          );
+        }
+        service
+          .._readServer = bound
+          .._readSocket = readSocket
+          .._reads = ReadSocket(_Readers(service), reader);
+      }
       service._load();
       service._healStarted();
       service._append(Kind.started, service._lastStarted, senders.bytes);
       service._recordMissingUids();
     } on Object {
-      // Nothing listens yet, so unbinding answers no one.
       await service._server.close();
       if (socket.existsSync()) socket.deleteSync();
-      if (service._readServer case final readServer?) {
+      if (readServer != null) {
         await readServer.close();
         if (readSocket!.existsSync()) readSocket.deleteSync();
       }
@@ -902,7 +889,7 @@ final class LogbookService {
       final answer = tooLarge
           ? 'refused too-large'
           : _answer(reading, request.takeBytes());
-      socket.add(utf8.encode('$answer\n'));
+      socket.add(utf8.encode('${OneLine.of(answer)}\n'));
       await socket.close();
     } on SocketException {
       socket.destroy();
@@ -962,7 +949,7 @@ final class LogbookService {
       // The entry may be in even though the add failed: read the chains
       // back rather than guess.
       _load();
-      return 'failed ${OneLine.of(e.message)}';
+      return 'failed ${e.message}';
     }
   }
 
@@ -973,7 +960,7 @@ final class LogbookService {
     try {
       if (!logbook.keep(request)) return 'refused unknown ${entry.hex}';
     } on FileSystemException catch (e) {
-      return 'failed ${OneLine.of(e.message)}';
+      return 'failed ${e.message}';
     } finally {
       _load();
       _reads?.added();

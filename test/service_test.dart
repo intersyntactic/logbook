@@ -1819,6 +1819,18 @@ void main() {
         expect(await readAs(5002, 'tip $unknown'), 'refused unknown $unknown');
       });
 
+      test('tip of an entry with a kind that could not join its chain says '
+          'nochain to a reader of that kind', () async {
+        // After t on its chain, written past the service, so it is not t's
+        // next: its previous is not a tip when the service reads it back.
+        final t2 = ok(await sendAs(5001, 'turn\n$t\nt2'));
+        service.logbook.add(bytesOf('turn\n$t\nfork'));
+        final fork = ObjectId.of(bytesOf('turn\n$t\nfork')).hex;
+        await startReading('5001 turn witnessed\nreads: 5002 turn\n');
+        expect(await readAs(5002, 'tip $fork'), 'nochain $fork');
+        expect(await readAs(5002, 'tip $t'), 'tip $t2');
+      });
+
       test('* reads every kind, and the started entries', () async {
         await startReading('5001 turn witnessed\nreads: 5002 *\n');
         final got = await subscribeAs(5002, 'subscribe * from start');
@@ -1946,20 +1958,39 @@ void main() {
         );
       });
 
-      test('kinds asked in another order are the same kinds; other kinds are '
-          'counted apart', () async {
-        await startReading('5001 turn witnessed\nreads: 5002 turn witnessed\n');
+      test('a reader is counted whatever kinds it asks for, so new names add '
+          'no records', () async {
+        await startReading('5001 turn\nreads: 5002 *\n');
         final before = count();
-        await subscribeAs(5002, 'subscribe turn,witnessed from start');
-        await subscribeAs(5002, 'subscribe witnessed,turn from start');
-        await subscribeAs(5002, 'subscribe turn from start');
+        // A `*` reader may name any kind, held or not.
+        for (var i = 1; i <= 5; i++) {
+          await subscribeAs(5002, 'subscribe made-up-$i from start');
+        }
         expect(
           [
             for (var n = before + 1; n <= count(); n++)
               record(n, 'read-accepted')['count'],
           ],
-          [1, 2, 1],
+          [1, 2, 4],
         );
+      });
+
+      test('a subscription whose record fails is refused and not counted, so '
+          'no subscription streams without a record', () async {
+        final objects = Directory('${dir.path}/objects');
+        Process.runSync('chmod', ['500', objects.path]);
+        addTearDown(() => Process.runSync('chmod', ['700', objects.path]));
+        for (var i = 0; i < 3; i++) {
+          expect(await subscribeAs(5002, 'subscribe turn from start'), [
+            'failed the read could not be recorded',
+          ]);
+        }
+        Process.runSync('chmod', ['700', objects.path]);
+        // Each failed try wrote the same count-1 record, whose object was
+        // not kept; the first that succeeds writes it again, which heals it.
+        final got = await subscribeAs(5002, 'subscribe turn from start');
+        expect(got.last, startsWith('caught-up'));
+        expect(record(count(), 'read-accepted')['count'], 1);
       });
 
       test('a refusal, counted, and recorded at 1, 2, 4, 8 and on', () async {
@@ -2192,12 +2223,38 @@ void main() {
           SenderTable.parse(bytesOf(withReader('$me turn\n'))),
           socket,
           readSocket: readSocket,
-          othersMayConnect: (_) => false,
+          othersMayConnect: (_) {
+            // Both are bound by the time the mode is asked about.
+            expect(socket.existsSync(), isTrue);
+            expect(readSocket.existsSync(), isTrue);
+            return false;
+          },
         ),
-        throwsA(anything),
+        throwsA(isA<StateError>()),
       );
       expect(socket.existsSync(), isFalse);
       expect(readSocket.existsSync(), isFalse);
+      service = await start('$me turn\n');
+    });
+
+    test('a mode check that throws leaves no socket', () async {
+      await service.close();
+      final logbook = Logbook.open(dir)!;
+      addTearDown(logbook.close);
+      await expectLater(
+        LogbookService.start(
+          logbook,
+          SenderTable.parse(bytesOf(withReader('$me turn\n'))),
+          socket,
+          readSocket: readSocket,
+          othersMayConnect: (_) =>
+              throw const FileSystemException('cannot stat'),
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(socket.existsSync(), isFalse);
+      expect(readSocket.existsSync(), isFalse);
+      logbook.close();
       service = await start('$me turn\n');
     });
 

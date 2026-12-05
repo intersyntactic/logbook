@@ -345,8 +345,9 @@ it. A reader sends one line:
   parent is on one. So a reader learns which trajectory an entry is on
   without walking `previous` links, and needs only the kinds it uses. An
   entry that names its trajectory only in its contents (an outcome, an
-  admission) has `-`. The subscription is answered `failed <why>` instead,
-  and closed, when the service cannot record it (below). It ends with
+  admission) has `-`. When the subscription is one the service records
+  (below) and the record cannot be written, it is answered `failed <why>`
+  instead, and closed. It ends with
   `failed unreadable <entry> missing` or `corrupt` when an entry it is owed
   lost its bytes since the service read them, and `failed <why>` when they
   could not be read: never with that entry skipped. (An entry whose bytes
@@ -413,12 +414,16 @@ Each is a root, its body a JSON object naming the run's `started` entry:
 
 - `read-accepted`, an accepted subscription: `user`, `kinds` (`*` or a
   list), `from` (`start` or an entry), and `count`. Subscriptions are
-  counted per user and kinds asked (in any order) since the service
-  started, and recorded when the count reaches 1, 2, 4, 8 and so on, so a
-  reader that resubscribes in a loop adds a few entries, not one per
-  attempt. `from` is not part of what is counted, since a reader that
-  reconnects asks from the last entry it was sent, which changes each
-  time; a record's `from` is that of the subscription it records.
+  counted per user since the service started, and recorded when the count
+  reaches 1, 2, 4, 8 and so on, so a reader that resubscribes in a loop
+  adds a few entries, not one per attempt. A subscription at any other
+  count is accepted without a record; the record names the kinds and start
+  of the subscription it records, not of those between. The count is kept
+  per user alone, never per anything the reader names: a reader granted
+  `*` may name any kind, and a count per kinds asked would let it add a
+  record each time it named a new one. A subscription whose record cannot
+  be written is refused and not counted, so the next one tries the same
+  record again: none is accepted until its record is in.
 - `read-refused`, a refusal: `user` (null when the kernel named none),
   `refused` (`user-unknown`, `not-a-request`, `not-granted` with its
   `kind`, or `unknown`), and `count`. Refusals are counted per user and

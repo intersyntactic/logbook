@@ -155,16 +155,6 @@ final class SomeKindsAsked extends KindsAsked {
   @override
   bool wants(Kind kind) => kinds.contains(kind);
 
-  /// Equal to another asking for the same kinds, in any order.
-  @override
-  bool operator ==(Object other) =>
-      other is SomeKindsAsked &&
-      other.kinds.length == kinds.length &&
-      other.kinds.containsAll(kinds);
-
-  @override
-  int get hashCode => Object.hashAllUnordered(kinds);
-
   @override
   String toString() => kinds.join(',');
 }
@@ -374,8 +364,8 @@ sealed class ReadRecord {
   Map<String, Object?> get fields;
 }
 
-/// A subscription of [user] to [kinds], accepted, here from [from]: the
-/// [count]th of [user] to [kinds] since the service started.
+/// A subscription of [user] to [kinds] from [from], accepted: the [count]th
+/// of [user]'s since the service started.
 final class ReadAccepted extends ReadRecord {
   const ReadAccepted(this.user, this.kinds, this.from, this.count);
 
@@ -423,10 +413,11 @@ final class ReadRefused extends ReadRecord {
 /// Serves the read socket for [_logbook], reading who is on the other end
 /// of each connection with [_socketUserReader].
 ///
-/// Accepted subscriptions are counted per user and kinds asked, refusals per
-/// user and refusal, and each is recorded when its count is 1, 2, 4, 8 and
-/// so on, so a reader that reconnects in a loop adds a few entries, not one
-/// per attempt.
+/// Accepted subscriptions are counted per user, refusals per user and
+/// refusal, and each is recorded when its count is 1, 2, 4, 8 and so on, so
+/// a reader that reconnects in a loop adds a few entries, not one per
+/// attempt. Neither count is keyed on anything the reader names, so a
+/// reader cannot add records by asking in new ways.
 final class ReadSocket {
   ReadSocket(this._logbook, this._socketUserReader);
 
@@ -437,7 +428,7 @@ final class ReadSocket {
   final SocketUserReader _socketUserReader;
   final _subscriptions = <_Subscription>{};
   final _refusals = <(UserId?, ReadRefusal), int>{};
-  final _accepted = <(UserId, KindsAsked), int>{};
+  final _accepted = <UserId, int>{};
 
   /// Every connection not yet dropped, subscribed or not.
   final _connections = <Socket>{};
@@ -533,7 +524,7 @@ final class ReadSocket {
   /// what comes after `from` is an entry, or `start` for the logbook's start.
   void _answer(Socket socket, SocketUserReading reading, String request) {
     void say(String line) {
-      socket.add(utf8.encode('$line\n'));
+      socket.add(utf8.encode('${OneLine.of(line)}\n'));
       socket.close();
     }
 
@@ -596,12 +587,14 @@ final class ReadSocket {
             if (after == null) return refuse(user, Unknown(entry));
             feed = after;
         }
-        final key = (user, kinds);
-        final count = _accepted[key] = (_accepted[key] ?? 0) + 1;
+        // Counted only once its record, when one is due, is written: a
+        // subscription whose record failed is refused, and is not counted.
+        final count = (_accepted[user] ?? 0) + 1;
         if (_isRecorded(count) &&
             !_logbook.record(ReadAccepted(user, kinds, from, count))) {
           return say('failed the read could not be recorded');
         }
+        _accepted[user] = count;
         // The backlog and the live entries are one walk through the order,
         // so none is missed or sent twice.
         final subscription = _Subscription(socket, view, feed);
@@ -678,7 +671,7 @@ final class ReadSocket {
     subscription.dropped = true;
     _subscriptions.remove(subscription);
     subscription.socket
-      ..add(utf8.encode('$line\n'))
+      ..add(utf8.encode('${OneLine.of(line)}\n'))
       ..close();
   }
 

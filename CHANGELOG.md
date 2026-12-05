@@ -2,20 +2,31 @@
 
 ## 0.7.2
 
-- **Accepted subscriptions are counted**, as refusals are: per user and
-  kinds asked, recorded at counts 1, 2, 4, 8 and so on. A reader that
-  resubscribes in a loop used to add one `read-accepted` entry per attempt.
-  The record's `subscription` field is now `count`.
-- **`tip` of an entry in no chain answers `nochain <entry>`.** For a reader
-  that may see such an entry (one with no header, which only a `*` reader
-  can), `tip` used to say `refused unknown` and count it as a refusal.
-  An entry the logbook does not hold is still `refused unknown`, to every
-  reader.
-- The write socket's `failed <why>` is kept to one line, as the read
-  socket's already was.
-- A start that fails after binding its sockets (the logbook can't be read
-  back, say) now closes them and removes their files.
-- **The code hash changes**: `bbb69822a1568590d3de08b4c4ecc5b53b34fb7adcacbe00750933e068c1bcf0`.
+- **Accepted subscriptions are counted**, as refusals are: per user,
+  recorded at counts 1, 2, 4, 8 and so on. A reader that resubscribes in a
+  loop used to add one `read-accepted` entry per attempt. The count is
+  never kept per anything the reader names, so a `*` reader naming new
+  kinds adds no records. A subscription whose record fails is refused and
+  not counted, so none is accepted until its record is in.
+- **Wire change in `read-accepted`:** its `subscription` field is now
+  `count`, the user's count rather than the run's. A reader of these
+  records that reads `subscription` finds it gone.
+- **Wire change on the read socket: `tip` can answer `nochain <entry>`.**
+  An entry the reader may see that is in no chain has no tip: one with no
+  header (which only a `*` reader sees), or one with a kind whose previous
+  entry was not a tip when the service read it back (which any reader of
+  that kind sees). `tip` used to say `refused unknown` for both, and count
+  it as a refusal. An entry the logbook does not hold is still
+  `refused unknown`, to every reader. **Deploy order:** move every reader
+  to an `is_logbook_client` that knows `nochain`, then deploy this
+  service; an older client reports the new answer as a broken read.
+- Every line either socket answers is kept to one line where it is
+  written, so text from another package (an OS error, a user-reading
+  failure) cannot add a line to the protocol.
+- A start that fails after binding a socket (its read socket's mode, or a
+  logbook that cannot be read back) closes what it bound and removes those
+  files. One cleanup covers every failure after the first bind.
+- **The code hash changes**: `dac7b6b1d8827c9c557a6cd6dfae771df23d784ded21d55d0789284b2a8263d8`.
 
 ## 0.7.1
 
