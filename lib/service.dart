@@ -450,12 +450,12 @@ final class LogbookService {
       service._append(Kind.started, service._lastStarted, senders.bytes);
       service._recordMissingUids();
     } on Object {
+      // Both listeners are released before any file is touched, so a file
+      // that cannot be removed leaves no socket bound.
       await service._server.close();
-      if (socket.existsSync()) socket.deleteSync();
-      if (readServer != null) {
-        await readServer.close();
-        if (readSocket!.existsSync()) readSocket.deleteSync();
-      }
+      await readServer?.close();
+      _removeLeftSocket(socket);
+      if (readServer != null) _removeLeftSocket(readSocket!);
       rethrow;
     }
     // Readers are answered only once this run's `started` exists, which
@@ -472,6 +472,17 @@ final class LogbookService {
 
   /// `ECONNREFUSED` on this system: a socket file nothing listens on.
   static final _connectionRefused = Platform.isMacOS ? 61 : 111;
+
+  /// Removes [socket], whose listener this start has closed. One that cannot
+  /// be removed is left: nothing listens on it, so the next start replaces
+  /// it, and the error that stopped this start is the one its caller sees.
+  static void _removeLeftSocket(File socket) {
+    try {
+      if (socket.existsSync()) socket.deleteSync();
+    } on FileSystemException {
+      return;
+    }
+  }
 
   static Future<ServerSocket> _bind(File socket) async {
     final address = InternetAddress(

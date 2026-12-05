@@ -10,7 +10,9 @@
   not counted, so none is accepted until its record is in.
 - **Wire change in `read-accepted`:** its `subscription` field is now
   `count`, the user's count rather than the run's. A reader of these
-  records that reads `subscription` finds it gone.
+  records that reads `subscription` finds it gone. A `*` reader's
+  `caught-up` names its own subscription's record only when that
+  subscription was one recorded (0.7.0 said it always did).
 - **Wire change on the read socket: `tip` can answer `nochain <entry>`.**
   An entry the reader may see that is in no chain has no tip: one with no
   header (which only a `*` reader sees), or one with a kind whose previous
@@ -20,13 +22,20 @@
   `refused unknown`, to every reader. **Deploy order:** move every reader
   to an `is_logbook_client` that knows `nochain`, then deploy this
   service; an older client reports the new answer as a broken read.
-- Every line either socket answers is kept to one line where it is
-  written, so text from another package (an OS error, a user-reading
-  failure) cannot add a line to the protocol.
+- Every answer line that can carry text from elsewhere (an OS error, a
+  user-reading failure) is kept to one line where the socket writes it, so
+  that text cannot add a line to the protocol. The lines that carry only
+  ids, kinds and lengths (`entry`, `caught-up`, `get`'s first line) are
+  written as they are.
+- A refusal is counted only once its record, when one is due, is written,
+  as an accepted subscription now is: a refusal record that fails is tried
+  again at the next refusal rather than skipped.
 - A start that fails after binding a socket (its read socket's mode, or a
-  logbook that cannot be read back) closes what it bound and removes those
-  files. One cleanup covers every failure after the first bind.
-- **The code hash changes**: `dac7b6b1d8827c9c557a6cd6dfae771df23d784ded21d55d0789284b2a8263d8`.
+  logbook that cannot be read back) releases both listeners first, then
+  removes their files; a file it cannot remove is left for the next start
+  to replace, and the error that stopped the start is the one thrown. One
+  cleanup covers every failure after the first bind.
+- **The code hash changes**: `796dc2f977b510fb7e6035865116a7a9e7c8e7f028797cf52098850f7d3ece37`.
 
 ## 0.7.1
 

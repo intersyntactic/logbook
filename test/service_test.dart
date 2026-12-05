@@ -1993,6 +1993,23 @@ void main() {
         expect(record(count(), 'read-accepted')['count'], 1);
       });
 
+      test('a refusal whose record fails is still refused, and its record is '
+          'tried again rather than skipped', () async {
+        final objects = Directory('${dir.path}/objects');
+        Process.runSync('chmod', ['500', objects.path]);
+        addTearDown(() => Process.runSync('chmod', ['700', objects.path]));
+        for (var i = 0; i < 3; i++) {
+          expect(
+            await readAs(5002, 'subscribe started from start'),
+            'refused not-granted started',
+          );
+        }
+        Process.runSync('chmod', ['700', objects.path]);
+        await readAs(5002, 'subscribe started from start');
+        // The count-1 record, which no try before could write.
+        expect(record(count(), 'read-refused')['count'], 1);
+      });
+
       test('a refusal, counted, and recorded at 1, 2, 4, 8 and on', () async {
         final before = count();
         for (var i = 0; i < 5; i++) {
@@ -2236,6 +2253,60 @@ void main() {
       expect(readSocket.existsSync(), isFalse);
       service = await start('$me turn\n');
     });
+
+    test(
+      'a start that fails releases both listeners even when a socket '
+      'file cannot be removed, and its own error is the one thrown',
+      () async {
+        await service.close();
+        final sockets = Directory('${dir.path}-sockets')..createSync();
+        addTearDown(() {
+          Process.runSync('chmod', ['700', sockets.path]);
+          sockets.deleteSync(recursive: true);
+        });
+        final write = File('${sockets.path}/w.sock');
+        final read = File('${sockets.path}/r.sock');
+        final logbook = Logbook.open(dir)!;
+        addTearDown(logbook.close);
+        await expectLater(
+          LogbookService.start(
+            logbook,
+            SenderTable.parse(bytesOf(withReader('$me turn\n'))),
+            write,
+            readSocket: read,
+            othersMayConnect: (_) {
+              // Neither file can be removed from here on.
+              Process.runSync('chmod', ['500', sockets.path]);
+              throw const FileSystemException('cannot stat');
+            },
+          ),
+          throwsA(isA<FileSystemException>()),
+        );
+        // Both files are left, but nothing listens on either.
+        for (final socket in [write, read]) {
+          expect(socket.existsSync(), isTrue);
+          await expectLater(
+            Socket.connect(
+              InternetAddress(socket.path, type: InternetAddressType.unix),
+              0,
+            ),
+            throwsA(isA<SocketException>()),
+          );
+        }
+        Process.runSync('chmod', ['700', sockets.path]);
+        logbook.close();
+        // The next start replaces the files nothing listens on.
+        final again = await LogbookService.start(
+          Logbook.open(dir)!,
+          SenderTable.parse(bytesOf(withReader('$me turn\n'))),
+          write,
+          readSocket: read,
+          othersMayConnect: (_) => false,
+        );
+        await again.close();
+        service = await start('$me turn\n');
+      },
+    );
 
     test('a mode check that throws leaves no socket', () async {
       await service.close();
