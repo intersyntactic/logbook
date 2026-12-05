@@ -9,9 +9,8 @@
   (`refused decided-again <entry>`), as is a decision on any entry of a
   decision chain. A decision is known by its own body, so losing the bytes
   of the entry it decides on never unregisters it. An `Allow` is refused
-  after close; a
-  deny isn't. Until a take, only a user the sender table lets send decisions
-  extends a decision's chain, and close never freezes it.
+  after close; a deny isn't. Until a take, only a user the sender table lets
+  send decisions extends a decision's chain, and close never freezes it.
   `outcome-of-proposed-action` is never a root. A decision is refused
   `hole <id>` while a hole comes after the entry it decides on. Chains
   rooted before the marker keep the old rules for every kind but a
@@ -22,9 +21,17 @@
   `decisionOnAction`, so `bin/ownership_kinds` prints two more kinds and a
   sender table listing either on an `attaching:` line is refused.
 - Takes, the read allow-list and `not-yet` come in later parts.
-- Moves is_logbook_format to `^0.2.3`, for `DecisionBody` and the dispatch
-  kinds.
 - **The code hash changes**: `b4cbd825e92bf4cb6846908b2f4df5441003b109008425225921e655b40a81de`.
+
+## 0.8.1
+
+- Moves is_logbook_format to `^0.2.3`, so a deployment can resolve the
+  service and is_logbook_client 0.9.0 to one version of it. Nothing the
+  service does changes: 0.2.3 only adds kinds and types (`entry.dart` is
+  unchanged, `Kind.parse` and `Kind.read` are unchanged), and every answer
+  the write socket sends parses with 0.2.3's `WriteAnswer` into its own case.
+- **The code hash changes**, since it covers is_logbook_format's `lib/`:
+  `ffb54c338b4253567f0082029231a979368aa9fd3352210773b3d52de70ae65e`.
 
 ## 0.8.0
 
