@@ -49,8 +49,9 @@
 /// decision (a second is refused `decided-again <id>`). A deny may attach
 /// after the trajectory closes; an `Allow` may not. Until a take, only a user
 /// the sender table lets send decisions extends a decision's chain, and
-/// closing never freezes it. A [Kind.outcomeOfProposedAction] is never a
-/// root. These hold from a logbook's first entry: a deployment that moves to
+/// closing never freezes it. A [Kind.outcomeOfProposedAction] extends a
+/// decision's chain and nothing else. These hold from a logbook's first
+/// entry: a deployment that moves to
 /// them starts a fresh logbook rather than carrying older chains across.
 ///
 /// An entry whose bytes are missing or corrupt is a hole: the logbook
@@ -856,8 +857,10 @@ final class LogbookService {
   /// until the hole's bytes are sent again.
   String? _refuseDecision(DecisionBody decision) {
     final proposal = decision.proposal;
+    if (!_entries.containsKey(proposal)) return 'unknown ${proposal.hex}';
+    // Null for an entry the logbook holds on no chain (no header): a deny
+    // may still attach to it; an Allow, needing a trajectory, may not.
     final start = _chainOf[proposal];
-    if (start == null) return 'unknown ${proposal.hex}';
     if (_decisionOn.containsKey(proposal)) {
       return 'decided-again ${proposal.hex}';
     }
@@ -918,6 +921,7 @@ final class LogbookService {
       decision = null;
     }
     final assigns = ownership == OwnershipKind.usersAssignedToTrajectory;
+    final outcome = kind == Kind.outcomeOfProposedAction;
     if (header.previous case final previous?) {
       if (assigns) return 'users-assigned-not-root';
       final start = _chainOf[previous];
@@ -928,13 +932,16 @@ final class LogbookService {
       // bytes that are lost.
       if (_ownerUnreadAt(start) case final hole?) return 'hole ${hole.hex}';
       if (decides) return 'decision-not-root';
+      // An outcome extends a decision's chain, through its owner, or
+      // nothing.
+      if (outcome) return 'outcome-not-root';
       return owned(_trajectoryOf[start]);
     }
     if (assigns) {
       return _refuseUsersAssigned(body);
     }
     if (decision != null) return _refuseDecision(decision);
-    if (kind == Kind.outcomeOfProposedAction) return 'outcome-not-root';
+    if (outcome) return 'outcome-not-root';
     if (!_attaching.contains(kind)) return null;
     final parent = _parentIn(body);
     if (parent == null) return 'no-parent';

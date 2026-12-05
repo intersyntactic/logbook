@@ -2667,7 +2667,7 @@ void main() {
       );
     });
 
-    test('an outcome is never a root', () async {
+    test('an outcome is never a root, and extends only a decision', () async {
       expect(
         await sendAs(airlock, outcome('-', 'root outcome')),
         'refused outcome-not-root',
@@ -2676,7 +2676,33 @@ void main() {
         await sendAs(driver, outcome('-', 'root outcome')),
         'refused outcome-not-root',
       );
+      final p = await propose();
+      final loose = ok(await sendAs(loop, 'turn\n-\nloose'));
+      expect(
+        await sendAs(driver, outcome(loose, 'ran it')),
+        'refused outcome-not-root',
+      );
+      expect(
+        await sendAs(airlock, outcome(p, 'ran it')),
+        'refused outcome-not-root',
+      );
     });
+
+    test(
+      'a deny attaches to an entry on no chain; an Allow does not',
+      () async {
+        // Not through the service, which refuses a request with no header.
+        service.logbook.add(bytesOf('no header'));
+        final plain = ObjectId.of(bytesOf('no header')).hex;
+        await restart();
+        expect(await sendAs(airlock, allow(plain)), 'refused parent-unowned');
+        ok(await sendAs(airlock, deny(plain)));
+        expect(
+          await sendAs(airlock, '${deny(plain)} again'),
+          'refused decided-again $plain',
+        );
+      },
+    );
 
     test('only a user that may send decisions extends a decision', () async {
       final p = await propose();

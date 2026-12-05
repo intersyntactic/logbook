@@ -349,7 +349,8 @@ starts a fresh logbook: none of an older logbook's chains carry across.
 - Until a take, only a user the table lets send decisions may extend a
   decision's chain (`refused not-owner` otherwise), and closing never
   freezes it, so the airlock can always end it with an outcome.
-- `outcome-of-proposed-action` is never a root (`refused outcome-not-root`).
+- `outcome-of-proposed-action` extends a decision's chain and nothing else:
+  as a root, or after any other entry, it is `refused outcome-not-root`.
 - A decision is refused `hole <id>` while a hole comes after the entry it
   decides on, since the hole may be a decision on it whose bytes were lost,
   and while whose that entry's chain is waits on lost bytes.

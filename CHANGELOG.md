@@ -12,7 +12,9 @@
   close; a deny is accepted on any entry and after close.
   Until a take, only a user the sender table lets send decisions extends a
   decision's chain, and close never freezes it. `outcome-of-proposed-action`
-  is never a root. A decision is refused `hole <id>` while a hole comes
+  extends a decision's chain and nothing else (`outcome-not-root` as a root
+  or after any other entry). A deny may decide on an entry on no chain. A
+  decision is refused `hole <id>` while a hole comes
   after the entry it decides on, or starts that entry's chain.
 - **Breaking: these rules hold from a logbook's first entry.** A deployment
   that moves to them starts a fresh logbook; an older logbook's decisions
@@ -32,7 +34,7 @@
 - A reader's trajectory word for a decision, and for the outcomes after it,
   is the trajectory of the entry it decides on, not `-`.
 - Takes, the read allow-list and `not-yet` come in later parts.
-- **The code hash changes**: `b8c630d78a73380437b5abccc6f6f06515667886817d0fa34263f102d1293c1b`.
+- **The code hash changes**: `06ba705d2874dc0640ff6060181c5a0ec466109aba1194f470334d48dcab2ed1`.
 
 ## 0.8.2
 
