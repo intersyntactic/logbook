@@ -957,7 +957,8 @@ final class LogbookService {
       }
       return 'ok ${entry.hex}';
     } on FileSystemException catch (e) {
-      // The entry may be in even though the add failed: read the chains
+      // An add that failed keeping the object added nothing, but one that
+      // failed writing the entry line may have left it in: read the chains
       // back rather than guess.
       _load();
       return 'failed ${e.message}';

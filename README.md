@@ -30,7 +30,7 @@ One directory, which it only ever adds to:
   two logbooks merge by copying objects in, and an object missing or damaged
   here is restored by copying its file in from another copy of the logbook.
 - **The entries** in `entries`: one for every `add`, even of bytes already
-  kept, each added before its object. An entry says nothing of what the bytes
+  kept, each added only once its object is kept and written to disk. An entry says nothing of what the bytes
   are; that is for whoever adds them to write into them. Each entry is three
   names, 96 bytes:
 
@@ -42,8 +42,8 @@ One directory, which it only ever adds to:
 
   The first entry names, as the entry before it, the sha256 of
   `is_logbook/1`, the logbook format's name. An entry torn by a crash is cut
-  off before the logbook writes again: its add never returned, and its
-  object, written after it, was never kept.
+  off before the logbook writes again: its add never returned. Its object,
+  kept before it, stays as bytes no entry names, which nothing reads.
 
 - **`lock`**, empty, which processes take turns through: see below.
 - **`writer.<pid>`**, while a logbook has the directory open: see below.
@@ -182,18 +182,27 @@ were lost, the resend keeps them and is answered `ok <id>`. The 96 bytes that ch
 (above) are its own check, and never an id on the socket.
 
 `ok` means the entry and its bytes outlast the service crashing or being
-killed. It does not promise they outlast a power cut: the rename that puts the
-bytes in place is not flushed to its folder, which Dart has no call for. A
-power cut can leave an entry whose bytes are missing, so you know something
-was recorded but not what. `check()` reports it, as an entry whose object is
-missing. This is chosen, not overlooked: a sender that acts after `ok` is
-covered against crashes, and a power cut on the logbook's machine is rare
-enough to accept a reported hole. What closing it would take, measured, is in
-[issue 13](https://github.com/intersyntactic/logbook/issues/13).
+killed, and a power cut. Each `add` keeps the bytes first: it writes them to
+a temporary file and flushes it, renames it into `objects/<2>/`, and writes
+that folder out to disk (through the C library: `fsync` on Linux,
+`F_FULLFSYNC` on macOS, where `fsync` stops at the drive's cache), along with
+any folder the add had to make. Only then does it add the entry and flush
+`entries`, and the first entry writes out the folder naming `entries` too. An
+add that fails or is cut off partway leaves at most bytes no entry names,
+never an entry whose bytes are missing.
 
-The service treats such a hole as an entry that went in but whose chain it
-can't know. A crash between writing an entry and keeping its bytes leaves
-one too, and so does an object that no longer hashes to its name.
+What is left: a folder an add made and was cut off before writing out is
+left to the system's own write-back, which takes seconds, so a power cut in
+those seconds, after a later add reused the folder, can still lose it. The
+order is reasoned, not yet proven by pulling the plug; how to prove it is in
+[issue 13](https://github.com/intersyntactic/logbook/issues/13). The cost is
+one folder written out per `add`: about 6 ms on macOS, where it flushes the
+drive's cache.
+
+The service treats an entry whose bytes are missing (a hole) as an entry that
+went in but whose chain it can't know. A logbook written before 0.7.3 can hold
+one from a power cut, and an object that no longer hashes to its name is one
+too.
 
 - A chain that starts at the hole, and every chain whose tip comes before
   the hole, might be the one it extended. Each of those is refused
@@ -423,11 +432,10 @@ Each is a root, its body a JSON object naming the run's `started` entry:
   `*` may name any kind, and a count per kinds asked would let it add a
   record each time it named a new one. A subscription whose record cannot
   be written is refused and not counted, so the next one tries the same
-  record again: none is accepted until its record is in. The cost, while
-  storage fails: each try leaves its entry line with no object (a hole),
-  one per try, as before 0.7.2. A refusal is counted whether or not its
-  record is written, since it grants nothing, so refusals still try to
-  write only at counts 1, 2, 4, 8 while storage fails.
+  record again: none is accepted until its record is in. A record that
+  cannot be kept adds nothing to the logbook, so failing storage does not
+  grow it. A refusal is counted whether or not its record is written, since
+  it grants nothing.
 - `read-refused`, a refusal: `user` (null when the kernel named none),
   `refused` (`user-unknown`, `not-a-request`, `not-granted` with its
   `kind`, or `unknown`), and `count`. Refusals are counted per user and

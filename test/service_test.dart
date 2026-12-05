@@ -1986,15 +1986,16 @@ void main() {
           ]);
         }
         Process.runSync('chmod', ['700', objects.path]);
-        // Each failed try wrote the same count-1 record, whose object was
-        // not kept; the first that succeeds writes it again, which heals it.
+        // No failed try added anything, so the log is whole, and the first
+        // that succeeds writes the count-1 record.
+        expect(service.logbook.check(), isA<Intact>());
         final got = await subscribeAs(5002, 'subscribe turn from start');
         expect(got.last, startsWith('caught-up'));
         expect(record(count(), 'read-accepted')['count'], 1);
       });
 
-      test('while records fail, a refusal is still answered, and only counts '
-          '1, 2, 4, 8 try to write', () async {
+      test('while records fail, a refusal is still answered, and the log '
+          'grows by nothing', () async {
         final objects = Directory('${dir.path}/objects');
         final entries = File('${dir.path}/entries');
         Process.runSync('chmod', ['500', objects.path]);
@@ -2006,9 +2007,9 @@ void main() {
             'refused not-granted started',
           );
         }
-        // Each failed try leaves its entry line, whose object is missing:
-        // three for counts 1, 2 and 4, not five.
-        expect(entries.lengthSync() - before, 3 * LogbookEntry.length);
+        // A record that cannot be kept adds no entry line, so failing
+        // storage grows the log by nothing.
+        expect(entries.lengthSync() - before, 0);
       });
 
       test('a refusal, counted, and recorded at 1, 2, 4, 8 and on', () async {

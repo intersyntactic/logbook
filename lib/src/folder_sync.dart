@@ -1,0 +1,101 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+
+/// Writes [folder]'s own entries (the names of the files in it) to disk, so
+/// a file renamed into it is still there after a power cut. On Linux that is
+/// `fsync`; on macOS `fcntl(F_FULLFSYNC)`, since there `fsync` stops at the
+/// drive's cache, falling back to `fsync` where the file system has no
+/// F_FULLFSYNC. Throws a [FileSystemException] when the folder cannot be
+/// opened or written out, and an [UnsupportedError] on any other system.
+void syncFolderToDisk(Directory folder) => _Libc.here.syncFolder(folder);
+
+/// The few C library calls a folder sync takes, looked up in this process.
+final class _Libc {
+  _Libc._(this._macOS)
+    : _open = _lib.lookupFunction<_OpenC, _OpenDart>('open'),
+      _fsync = _lib.lookupFunction<_FdC, _FdDart>('fsync'),
+      _close = _lib.lookupFunction<_FdC, _FdDart>('close'),
+      _fcntl = _lib.lookupFunction<_FcntlC, _FcntlDart>('fcntl'),
+      _malloc = _lib.lookupFunction<_MallocC, _MallocDart>('malloc'),
+      _free = _lib.lookupFunction<_FreeC, _FreeDart>('free'),
+      _errno = _lib.lookupFunction<_ErrnoC, _ErrnoC>(
+        _macOS ? '__error' : '__errno_location',
+      );
+
+  static final here = Platform.isLinux || Platform.isMacOS
+      ? _Libc._(Platform.isMacOS)
+      : throw UnsupportedError(
+          'cannot sync a folder to disk on ${Platform.operatingSystem}',
+        );
+
+  static final _lib = DynamicLibrary.process();
+
+  final bool _macOS;
+  final _OpenDart _open;
+  final _FdDart _fsync;
+  final _FdDart _close;
+  final _FcntlDart _fcntl;
+  final _MallocDart _malloc;
+  final _FreeDart _free;
+  final _ErrnoC _errno;
+
+  /// `O_RDONLY | O_CLOEXEC`: read only, and never handed to a child process.
+  int get _readOnlyNotInherited => _macOS ? 0x1000000 : 0x80000;
+
+  /// `F_FULLFSYNC` on macOS.
+  static const _fullFsync = 51;
+
+  void syncFolder(Directory folder) {
+    final path = utf8.encode(folder.path);
+    final cPath = _malloc(path.length + 1);
+    if (cPath == nullptr) {
+      throw FileSystemException('no memory to name', folder.path);
+    }
+    // errno is read straight after the call that failed: free and close
+    // may change it.
+    final ({int fd, int errno}) opened;
+    try {
+      cPath.asTypedList(path.length + 1)
+        ..setAll(0, path)
+        ..[path.length] = 0;
+      final fd = _open(cPath, _readOnlyNotInherited);
+      opened = (fd: fd, errno: fd < 0 ? _errno().value : 0);
+    } finally {
+      _free(cPath);
+    }
+    if (opened.fd < 0) throw _failed('cannot open', folder, opened.errno);
+    final ({bool synced, int errno}) written;
+    try {
+      final synced = _macOS
+          ? _fcntl(opened.fd, _fullFsync) == 0 || _fsync(opened.fd) == 0
+          : _fsync(opened.fd) == 0;
+      written = (synced: synced, errno: synced ? 0 : _errno().value);
+    } finally {
+      _close(opened.fd);
+    }
+    if (!written.synced) {
+      throw _failed('cannot write out', folder, written.errno);
+    }
+  }
+
+  static FileSystemException _failed(
+    String what,
+    Directory folder,
+    int errno,
+  ) => FileSystemException(what, folder.path, OSError('', errno));
+}
+
+// `open` and `fcntl` are variadic in C; both are called with their fixed
+// arguments only, which every supported ABI passes the same way.
+typedef _OpenC = Int32 Function(Pointer<Uint8> path, Int32 flags);
+typedef _OpenDart = int Function(Pointer<Uint8> path, int flags);
+typedef _FdC = Int32 Function(Int32 fd);
+typedef _FdDart = int Function(int fd);
+typedef _FcntlC = Int32 Function(Int32 fd, Int32 command);
+typedef _FcntlDart = int Function(int fd, int command);
+typedef _MallocC = Pointer<Uint8> Function(IntPtr size);
+typedef _MallocDart = Pointer<Uint8> Function(int size);
+typedef _FreeC = Void Function(Pointer<Uint8> pointer);
+typedef _FreeDart = void Function(Pointer<Uint8> pointer);
+typedef _ErrnoC = Pointer<Int32> Function();
