@@ -12,9 +12,14 @@
   after close; a deny isn't. Until a take, only a user the sender table lets
   send decisions extends a decision's chain, and close never freezes it.
   `outcome-of-proposed-action` is never a root. A decision is refused
-  `hole <id>` while a hole comes after the entry it decides on. Chains
-  rooted before the marker keep the old rules for every kind but a
-  decision: no decision sent after the marker can extend one. New refusals:
+  `hole <id>` while a hole comes after the entry it decides on, or starts
+  that entry's chain. While a hole may be the marker (no marker read), a
+  decision or an outcome is refused `hole <first hole>` unless it extends a
+  known decision chain, so losing the marker's bytes never switches the
+  rules off. Chains rooted before the marker keep the old rules for every
+  kind but a decision: no decision sent after the marker can extend one.
+- An attached root whose parent's chain starts at a hole is refused
+  `hole <id>`, not `parent-unowned`. New refusals:
   `decided-again <id>`, `decision-body`, `decision-not-root`,
   `outcome-not-root`.
 - **Breaking:** `OwnershipKind` gains `dispatchStarted` and
@@ -24,7 +29,7 @@
 - Moves is_logbook_format to `^0.3.0`. It adds the driver-pool kinds,
   `DriverPoolHeadedBody` and two refusal words; `entry.dart`, `Kind.parse`,
   `Kind.read` and `DecisionBody` are unchanged.
-- **The code hash changes**: `6bbd8e3a4aea645c03142a97a2c2f62c150e0b3b7eccbe507b39429f6696a5b8`.
+- **The code hash changes**: `0f1e6d5e2f41943c00a820c21b58315b092e2d75b4a14c160f8536c3d24782e4`.
 
 ## 0.8.1
 

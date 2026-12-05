@@ -53,6 +53,9 @@
 /// [Kind.outcomeOfProposedAction] is never a root. A chain rooted before the
 /// marker keeps the old rules for every kind but a decision: any decision
 /// sent after the marker is held to these, so none can extend an old chain.
+/// Until a marker is read, any hole may be it, so while there is one no
+/// decision or outcome is judged by the old rules: each is refused
+/// `hole <id>` unless it extends a decision chain already known.
 ///
 /// An entry whose bytes are missing or corrupt is a hole: the logbook
 /// recorded it, but not what it said, so not which chain it extended. A
@@ -417,6 +420,12 @@ final class LogbookService {
   /// held to dispatch's rules when it is added, or read back, after one.
   var _dispatching = false;
 
+  /// The first hole, while no marker has been read: its bytes may be the
+  /// marker's, so nothing is judged by the rules from before dispatch on
+  /// the strength of a marker not being there. Null once a marker is read,
+  /// or while nothing is lost.
+  ObjectId? get _markerMayBeLost => _dispatching ? null : _holes.firstOrNull;
+
   /// Each proposal's decision, for proposals decided after dispatch started.
   final _decisionOn = <ObjectId, ObjectId>{};
 
@@ -745,8 +754,9 @@ final class LogbookService {
       return;
     } else if (ownership == OwnershipKind.decisionOnAction) {
       // Only a decision rooted after dispatch started attaches; one before it
-      // is a plain root, read by its own body as it always was.
-      if (!_dispatching) return;
+      // is a plain root, read by its own body as it always was. After a
+      // hole, with no marker read, the hole may be the marker.
+      if (!_dispatching && _holes.isEmpty) return;
       // Registered from its own body, so losing the bytes of the entry it
       // decides on, or of that entry's trajectory, never unregisters it.
       if (DecisionBody.parse(body) case DecisionBody(:final proposal)) {
@@ -856,6 +866,9 @@ final class LogbookService {
     if (_proposalOf[start] case final decided?) {
       return 'decided-again ${decided.hex}';
     }
+    // A chain whose start is a hole has not been read: whether a trajectory
+    // owns it waits on those bytes.
+    if (_holes.contains(start)) return 'hole ${start.hex}';
     final trajectory = _trajectoryOf[start];
     if (trajectory == null) return 'parent-unowned';
     final at = _position[proposal]!;
@@ -896,8 +909,21 @@ final class LogbookService {
       null => null,
     };
     if (unreadableBody != null) return unreadableBody;
+    final decisionKind = ownership == OwnershipKind.decisionOnAction;
+    final previousStart = switch (header.previous) {
+      final previous? => _chainOf[previous],
+      null => null,
+    };
+    // A decision or an outcome is judged by dispatch's rules or by the old
+    // ones, and which depends on the marker; while it may be lost, only a
+    // decision chain already known is judged at all.
+    if (_markerMayBeLost case final hole?
+        when (decisionKind || kind == Kind.outcomeOfProposedAction) &&
+            !_proposalOf.containsKey(previousStart)) {
+      return 'hole ${hole.hex}';
+    }
     final assigns = ownership == OwnershipKind.usersAssignedToTrajectory;
-    final decides = _dispatching && ownership == OwnershipKind.decisionOnAction;
+    final decides = _dispatching && decisionKind;
     final DecisionBody? decision;
     if (decides) {
       decision = DecisionBody.parse(body);
@@ -905,14 +931,13 @@ final class LogbookService {
     } else {
       decision = null;
     }
-    if (header.previous case final previous?) {
+    if (header.previous != null) {
       if (assigns) return 'users-assigned-not-root';
-      final start = _chainOf[previous];
-      if (_proposalOf[start] case final proposal?) {
-        return _extendDecision(user, decides, proposal);
+      if (_proposalOf[previousStart] case final proposal?) {
+        return _extendDecision(user, decisionKind, proposal);
       }
       if (decides) return 'decision-not-root';
-      return owned(_trajectoryOf[start]);
+      return owned(_trajectoryOf[previousStart]);
     }
     if (assigns) {
       return _refuseUsersAssigned(body);
@@ -926,6 +951,7 @@ final class LogbookService {
     if (parent == null) return 'no-parent';
     final start = _chainOf[parent];
     if (start == null) return 'unknown ${parent.hex}';
+    if (_holes.contains(start)) return 'hole ${start.hex}';
     final trajectory = _trajectoryOf[start];
     return trajectory == null ? 'parent-unowned' : owned(trajectory);
   }

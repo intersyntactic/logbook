@@ -353,7 +353,14 @@ entry.
   freezes it, so the airlock can always end it with an outcome.
 - `outcome-of-proposed-action` is never a root (`refused outcome-not-root`).
 - A decision is refused `hole <id>` while a hole comes after the entry it
-  decides on, since the hole may be a decision on it whose bytes were lost.
+  decides on, since the hole may be a decision on it whose bytes were lost,
+  and while the chain of that entry starts at a hole, since whose trajectory
+  it is waits on those bytes (the same goes for any attached root).
+- Until a marker has been read, any hole may be the marker. So while the
+  logbook holds a hole and no marker has been read, a decision or an
+  outcome is refused `hole <first hole>`, unless it extends a decision
+  chain already known. A decision read back after a hole is known as one
+  even then. Sending the hole's bytes again (or a marker) lifts it.
 
 Who owns what is read back from the logbook on every start, so a restart
 refuses exactly what the service refused before it. Each attached chain is

@@ -1437,6 +1437,20 @@ void main() {
         service = await start(senders);
       }
 
+      test('at a chain\'s start keeps an attached root waiting for its '
+          'bytes', () async {
+        final a = ok(
+          await send(socket, usersAssigned(trajectory1, mission1, me, '9001')),
+        );
+        final t = ok(await send(socket, 'turn\n$a\nt'));
+        objectOf(a).deleteSync();
+        await restart();
+        expect(
+          await send(socket, 'reply-chunk\n-\n$t\nchunk'),
+          'refused hole $a',
+        );
+      });
+
       test('does not reopen what the entries after it closed', () async {
         final mine = ok(
           await send(socket, usersAssigned(trajectory1, mission1, me, '9001')),
@@ -2562,6 +2576,61 @@ void main() {
           reason: 'lost $lost',
         );
       }
+    });
+
+    /// Deletes the bytes of entry [id], so a restart reads it as a hole.
+    void lose(String id) =>
+        File('${dir.path}/objects/${id.substring(0, 2)}/${id.substring(2)}')
+            .deleteSync();
+
+    test('a lost marker leaves no decision or outcome judged by the old '
+        'rules', () async {
+      final marker = ok(await startDispatch());
+      final p = await propose();
+      final d = ok(await sendAs(airlock, allow(p)));
+      lose(marker);
+      await restart();
+      // The decision read back after the hole is still one: its chain is
+      // the airlock's, and a second decision is refused, by the alarm.
+      expect(await sendAs(driver, outcome(d, 'ran it')), 'refused not-owner');
+      expect(await sendAs(airlock, '${deny(p)} again'), 'refused hole $marker');
+      expect(await sendAs(airlock, deny(d)), 'refused hole $marker');
+      ok(await sendAs(airlock, outcome(d, 'nothing ran: expired')));
+      // Nothing new is judged until the hole's bytes are back.
+      final p2 = ok(await sendAs(loop, 'proposed\n$p\nanother'));
+      expect(await sendAs(airlock, allow(p2)), 'refused hole $marker');
+      expect(
+        await sendAs(airlock, outcome('-', 'root')),
+        'refused hole $marker',
+      );
+      ok(await startDispatch());
+      ok(await sendAs(airlock, allow(p2)));
+    });
+
+    test('before any marker, a hole stops decisions and outcomes', () async {
+      final p = await propose();
+      final lost = ok(await sendAs(loop, 'turn\n-\nlost later'));
+      lose(lost);
+      await restart();
+      expect(await sendAs(airlock, allow(p)), 'refused hole $lost');
+      expect(await sendAs(airlock, outcome('-', 'root')), 'refused hole $lost');
+    });
+
+    test('a decision on an entry whose trajectory is lost waits for its '
+        'bytes', () async {
+      ok(await startDispatch());
+      final assigned = ok(
+        await sendAs(
+          loop,
+          'users-assigned-to-trajectory\n-\n'
+          '{"trajectory":"$trajectory","mission":"$mission",'
+          '"loopUser":"$loop","suit":"5004"}',
+        ),
+      );
+      final p = ok(await sendAs(loop, 'proposed\n$assigned\nfetch a page'));
+      lose(assigned);
+      await restart();
+      expect(await sendAs(airlock, allow(p)), 'refused hole $assigned');
     });
 
     test('a deny attaches to an entry of any kind', () async {
