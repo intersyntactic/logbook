@@ -111,6 +111,16 @@ void main() {
   /// How many entries the logbook holds.
   int count() => (service.logbook.check() as Intact).count;
 
+  /// Makes every folder an object is kept in writable or not, so a write to
+  /// the logbook fails or goes through.
+  void setObjectsWritable(bool writable) {
+    for (final folder in Directory(
+      '${dir.path}/objects',
+    ).listSync().whereType<Directory>()) {
+      Process.runSync('chmod', [writable ? '700' : '500', folder.path]);
+    }
+  }
+
   /// The id of the logbook's last entry, which must be the `read-accepted`
   /// record of the subscription just made: the last entry a reader of every
   /// kind may see once it subscribes.
@@ -1977,28 +1987,27 @@ void main() {
 
       test('a subscription whose record fails is refused and not counted, so '
           'no subscription streams without a record', () async {
-        final objects = Directory('${dir.path}/objects');
-        Process.runSync('chmod', ['500', objects.path]);
-        addTearDown(() => Process.runSync('chmod', ['700', objects.path]));
+        setObjectsWritable(false);
+        addTearDown(() => setObjectsWritable(true));
         for (var i = 0; i < 3; i++) {
           expect(await subscribeAs(5002, 'subscribe turn from start'), [
             'failed the read could not be recorded',
           ]);
         }
-        Process.runSync('chmod', ['700', objects.path]);
-        // Each failed try wrote the same count-1 record, whose object was
-        // not kept; the first that succeeds writes it again, which heals it.
+        setObjectsWritable(true);
+        // No failed try added anything, so the log is whole, and the first
+        // that succeeds writes the count-1 record.
+        expect(service.logbook.check(), isA<Intact>());
         final got = await subscribeAs(5002, 'subscribe turn from start');
         expect(got.last, startsWith('caught-up'));
         expect(record(count(), 'read-accepted')['count'], 1);
       });
 
-      test('while records fail, a refusal is still answered, and only counts '
-          '1, 2, 4, 8 try to write', () async {
-        final objects = Directory('${dir.path}/objects');
+      test('while records fail, a refusal is still answered, and the log '
+          'grows by nothing', () async {
         final entries = File('${dir.path}/entries');
-        Process.runSync('chmod', ['500', objects.path]);
-        addTearDown(() => Process.runSync('chmod', ['700', objects.path]));
+        setObjectsWritable(false);
+        addTearDown(() => setObjectsWritable(true));
         final before = entries.lengthSync();
         for (var i = 0; i < 5; i++) {
           expect(
@@ -2006,9 +2015,9 @@ void main() {
             'refused not-granted started',
           );
         }
-        // Each failed try leaves its entry line, whose object is missing:
-        // three for counts 1, 2 and 4, not five.
-        expect(entries.lengthSync() - before, 3 * LogbookEntry.length);
+        // A record that cannot be kept adds no entry line, so failing
+        // storage grows the log by nothing.
+        expect(entries.lengthSync() - before, 0);
       });
 
       test('a refusal, counted, and recorded at 1, 2, 4, 8 and on', () async {

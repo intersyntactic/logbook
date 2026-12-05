@@ -87,7 +87,14 @@ Future<int> _run(
   } on Exception catch (e) {
     return fail('$senders: $e');
   }
-  final logbook = Logbook.open(Directory(dir));
+  final Logbook? logbook;
+  try {
+    logbook = Logbook.open(Directory(dir));
+  } on Object catch (e) {
+    // A missing folder, one claimed by this process, or a system the
+    // logbook cannot write out on: each said in one line.
+    return fail('$dir: $e');
+  }
   if (logbook == null) {
     return fail('the logbook cannot name its own code; see the README');
   }
