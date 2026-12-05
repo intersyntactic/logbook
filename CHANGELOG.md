@@ -37,7 +37,9 @@
   `fsync` on Linux, `F_FULLFSYNC` on macOS, where `fsync` stops at the
   drive's cache. A macOS file system that can't do `F_FULLFSYNC` fails
   rather than doing less. `Logbook.open` takes `syncToDisk`, which does this
-  by default. Other systems throw `UnsupportedError` when a logbook opens.
+  by default, and which the package exports, so a program writing its own
+  files can write them out the same way. Other systems throw
+  `UnsupportedError` when a logbook opens.
   The errno a failed write-out names is read in an FFI call of its own, so
   it can name the wrong cause; that it failed is always right.
 - In the service, a read record that can't be kept now adds nothing, so
@@ -46,7 +48,7 @@
   has claimed, or a system it can't write out on, and exits.
 - Cost: three write-outs per add, about 9 ms on macOS. Not yet proven by
   pulling the plug: see issue 13.
-- **The code hash changes**: `6cc0103dbf5efd9495a37bc18ad0784a998ecb7b4cd9a8544446cd0f89716c0a`.
+- **The code hash changes**: `7fee1c9998cadf3a92df20ffd0e841736b5da6da7b1a2af9503b63a8ea59399d`.
 
 ## 0.7.2
 

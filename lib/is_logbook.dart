@@ -64,7 +64,9 @@
 ///
 /// It imports `dart:convert`, `dart:io`, `dart:typed_data`, this package's
 /// `src/sync_to_disk.dart`, which writes a file or folder out to disk through
-/// the C library (`dart:ffi`: `fsync` on Linux, `F_FULLFSYNC` on macOS),
+/// the C library (`dart:ffi`: `fsync` on Linux, `F_FULLFSYNC` on macOS)
+/// and is exported ([syncToDisk]) for programs that write their own files
+/// out the same way,
 /// this package's `code_hash.dart`, which works out a code hash for any program
 /// ([codeHash], [CodeFolder]) and is exported for programs that name their
 /// own code the same way, and `is_logbook_format`, which holds the entry's bytes ([LogbookEntry],
@@ -92,6 +94,7 @@ import 'code_hash.dart' show CodeFolder, measuredCodeHash;
 import 'src/sync_to_disk.dart';
 
 export 'code_hash.dart';
+export 'src/sync_to_disk.dart' show syncToDisk;
 
 /// What [Logbook.check] found.
 sealed class LogbookCheck {

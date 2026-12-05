@@ -5,7 +5,6 @@ import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_logbook/is_logbook.dart';
-import 'package:is_logbook/src/sync_to_disk.dart';
 import 'package:is_logbook_format/is_logbook_format.dart';
 import 'package:test/test.dart';
 
