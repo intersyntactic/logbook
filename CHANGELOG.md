@@ -1,39 +1,46 @@
 # Changelog
 
-## 0.7.3
+## 0.8.0
 
+- **Breaking: `Logbook.open` opens only a folder that is already there.**
+  It throws a `FileSystemException` naming the folder when it is not, and
+  never makes it. Make the folder, and write its parent out to disk, before
+  the first open (the service's deployment, or the caller). Only the folder
+  holding the logbook's folder can say its name, and that folder isn't the
+  logbook's: it may belong to someone else, or be one the logbook's user can
+  enter but not read. Inside it, opening makes `objects/` and all 256
+  `objects/<2>/` folders, and writes `objects/` and the logbook's folder out
+  on every open, so no add ever makes a folder.
 - **`add` keeps the bytes before it adds their entry, and writes both out
-  to disk**: the object's file is flushed and written out, renamed into its
-  folder, the folder is written out, then the entry is added, flushed and
-  written out before `add` returns. Each file is flushed through the handle
-  that wrote it, where Linux reports a write error. An add cut off by a crash or a power cut leaves at most
-  bytes no entry names, which nothing reads, never an entry whose bytes are
-  missing. Before, the entry went in first, so a failed add or a power cut
-  could leave a hole.
-- **Opening makes every folder an add files into**: `objects/` and all 256
-  `objects/<2>/` folders, with `objects/` and the logbook's folder written
-  out on every open, so a folder an earlier process made and never wrote
-  out is written out too, and no add ever makes a folder. A folder the open
-  has to make is made one at a time with its parent written out, and
-  removed again if that fails, so a retry writes it out. The parent of a
-  logbook folder that was already there is never opened: it may be one the
-  logbook's user can enter but not read.
+  to disk.** The object's file is flushed through the handle that wrote it
+  (where Linux reports a write error), written out, renamed into its
+  folder, and the folder written out. Then the entry is added, flushed and
+  written out before `add` returns. Bytes already there (copied in, say)
+  are written out too, since they're not known to be on disk. An add cut off
+  by a crash or a power cut leaves at most bytes no entry names, which
+  nothing reads, never an entry whose bytes are missing. Before, the entry
+  went in first, so a failed add or a power cut could leave a hole.
+- **A failed `add` throws the `FileSystemException` that stopped it, and
+  adds nothing**: an entry written but not written out is taken back off,
+  and the shorter file written out, before the exception leaves. So adding
+  again records the bytes once, and the service never acknowledges, as a
+  duplicate, an entry that isn't on disk. Only a process killed between
+  writing an entry and taking it back, or a take-back that fails too, leaves
+  one in, and its bytes are on disk. `ObjectNotKept` is no longer thrown and
+  is deprecated.
 - Writing out goes through the C library (`dart:ffi`, no new package):
   `fsync` on Linux, `F_FULLFSYNC` on macOS, where `fsync` stops at the
-  drive's cache. A macOS file system that cannot do `F_FULLFSYNC` fails
+  drive's cache. A macOS file system that can't do `F_FULLFSYNC` fails
   rather than doing less. `Logbook.open` takes `syncToDisk`, which does this
   by default. Other systems throw `UnsupportedError` when a logbook opens.
-- **A failed `add` throws the `FileSystemException` that stopped it, and
-  adds nothing**: an entry written but not written out is taken back off
-  first, so adding again records the bytes once, and the service never
-  acknowledges, as a duplicate, an entry that is not on disk. Only a process
-  killed between writing an entry and taking it back leaves one in.
-  `ObjectNotKept` is no longer thrown and is deprecated.
-- In the service, a read record that cannot be kept now adds nothing, so
-  failing storage no longer grows the logbook with holes.
-- Cost: three writes out per add, about 9 ms on macOS. Not yet proven by
+  The errno a failed write-out names is read in an FFI call of its own, so
+  it can name the wrong cause; that it failed is always right.
+- In the service, a read record that can't be kept now adds nothing, so
+  failing storage no longer grows the logbook with holes. The service
+  reports a logbook folder that isn't there and exits.
+- Cost: three write-outs per add, about 9 ms on macOS. Not yet proven by
   pulling the plug: see issue 13.
-- **The code hash changes**: `041f65a175a618be78861967612dea4efe056f9a85e1518c0efbe0501172a427`.
+- **The code hash changes**: `7b36a4bdf1c8710879b3164d6a9ef95ed6d66f2994ecdfca1c10709bac20b3da`.
 
 ## 0.7.2
 

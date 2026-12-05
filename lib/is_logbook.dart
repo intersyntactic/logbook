@@ -76,7 +76,8 @@
 /// folder naming them and its entry have been written out to disk, in that
 /// order, so they outlast this process crashing and a power cut, and one
 /// write must not interleave with another. Opening writes out every folder
-/// an add files into. [Logbook.check] reports what was lost all the same.
+/// an add files into; the logbook's folder itself must already be there.
+/// [Logbook.check] reports what was lost all the same.
 library;
 
 import 'dart:convert';
@@ -118,7 +119,7 @@ final class Intact extends LogbookCheck {
 /// entry, left by a write a crash cut short, which the next [Logbook.add]
 /// cuts off. [missing] numbers the entries whose object is not in
 /// `objects/`: an object removed since, or a power cut in a logbook written
-/// before 0.7.3, which added entries before their objects. Copying the
+/// before 0.8.0, which added entries before their objects. Copying the
 /// object's file in from another copy of the logbook restores it.
 final class Broken extends LogbookCheck {
   const Broken(this.entries, this.torn, this.missing);
@@ -200,8 +201,9 @@ final class Logbook {
   final void Function(FileSystemEntity entity) _syncToDisk;
 
   /// A logbook writing into [dir], which it claims for this process until
-  /// [close] (see the library comment). Throws a [StateError] when [dir] is
-  /// already claimed by this process; any other failure to claim it, such as
+  /// [close] (see the library comment). [dir] must already be there: opening
+  /// throws a [FileSystemException] when it is not, and never makes it.
+  /// Throws a [StateError] when [dir] is already claimed by this process; any other failure to claim it, such as
   /// a folder it cannot write, throws as itself. Null when this package
   /// cannot name its own code the way the library comment does: from its
   /// source ([ownHash]), or in a compiled build from [builtDefine]. Every
@@ -248,36 +250,23 @@ final class Logbook {
     }
   }
 
-  /// Makes [dir], `objects/` and its 256 folders, and writes out to disk
-  /// the folders that name them: `objects/` and [dir] on every open, whether
-  /// this open made what is in them or an earlier process did, so an [add]
-  /// files into folders already on disk and never makes one; and the parent
-  /// of each folder this open made. The parent of a [dir] that was already
-  /// there is not opened: it belongs to whoever set up the box, and may be
-  /// one the logbook's user can enter but not read.
+  /// Makes `objects/` and its 256 folders inside [dir], and writes out to
+  /// disk the two folders that name them, `objects/` and [dir], on every
+  /// open, whether this open made what is in them or an earlier process
+  /// did: an [add] files into folders already on disk and never makes one.
+  /// [dir] itself must already be there, made and written out by whoever
+  /// set up the logbook, since only the folder holding it can say its name
+  /// and that folder is not the logbook's to open.
   static void _makeFolders(
     Directory dir,
     void Function(FileSystemEntity entity) syncToDisk,
   ) {
-    // Each missing folder is made, then its parent written out; one whose
-    // parent cannot be written out is removed again, so a retry makes it,
-    // and writes it out, once more.
-    final missing = <Directory>[];
-    for (
-      var d = dir;
-      !d.existsSync() && d.parent.path != d.path;
-      d = d.parent
-    ) {
-      missing.add(d);
-    }
-    for (final d in missing.reversed) {
-      d.createSync();
-      try {
-        syncToDisk(d.parent);
-      } on Object {
-        d.deleteSync();
-        rethrow;
-      }
+    if (!dir.existsSync()) {
+      throw FileSystemException(
+        'a logbook opens in a folder that is already there; make it, and '
+        'write its parent out to disk, before opening it',
+        dir.path,
+      );
     }
     final objects = Directory('${dir.path}/objects')..createSync();
     for (var i = 0; i < 256; i++) {
@@ -363,11 +352,12 @@ final class Logbook {
   /// nothing reads, never an entry naming an object that is not here.
   ///
   /// Throws the [FileSystemException] that stopped it, having added nothing:
-  /// an entry written but not written out to disk is taken back off before
-  /// the exception leaves, so adding again records the bytes once. Only a
-  /// process killed between writing an entry and taking it back, or a
-  /// failure to take it back, leaves one in that this add did not answer
-  /// for; [check] shows it.
+  /// an entry written but not written out to disk is taken back off, and
+  /// the shorter `entries` written out, before the exception leaves, so
+  /// adding again records the bytes once. Only a process killed between
+  /// writing an entry and taking it back, or a take-back that fails too
+  /// (whose exception is then the one thrown), leaves one in that this add
+  /// did not answer for; [check] shows it, and its bytes are on disk.
   ObjectId add(Uint8List bytes) => _add(bytes).object;
 
   /// Adds as [add] does, and returns the hash of the entry it wrote, which a
@@ -413,7 +403,10 @@ final class Logbook {
   /// made, and written out, when the logbook opened.
   void _keep(ObjectId id, Uint8List bytes) {
     final file = _object(id);
-    if (!file.existsSync() || ObjectId.of(file.readAsBytesSync()) != id) {
+    if (file.existsSync() && ObjectId.of(file.readAsBytesSync()) == id) {
+      // Bytes found here, copied in perhaps, are not known to be on disk.
+      _syncToDisk(file);
+    } else {
       final tmp = File('${file.path}.$pid.tmp');
       // Flushed through the handle that wrote it, which is where a write
       // error is reported, then written out in full: on macOS a flush stops
@@ -458,9 +451,13 @@ final class Logbook {
           f.flushSync();
           _syncToDisk(File('${dir.path}/entries'));
         } on Object {
-          // An entry not on disk is taken back off, so a failed add adds
-          // nothing anyone could read, and acknowledge, as in.
-          f.truncateSync(length);
+          // An entry not on disk is taken back off, and the shorter file
+          // written out, so a failed add adds nothing anyone could read, and
+          // acknowledge, as in, even after a power cut.
+          f
+            ..truncateSync(length)
+            ..flushSync();
+          _syncToDisk(File('${dir.path}/entries'));
           rethrow;
         }
         return EntryHash.of(entry);

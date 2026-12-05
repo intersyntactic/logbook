@@ -257,6 +257,7 @@ void main() {
       addTearDown(() => Directory.current = home);
       final elsewhere = Directory('${dir.path}/elsewhere')..createSync();
       Directory.current = dir;
+      Directory('moved').createSync();
       final moved = Logbook.open(Directory('moved'))!;
       Directory.current = elsewhere;
       moved
@@ -480,7 +481,7 @@ void main() {
 
       setUp(() {
         synced = [];
-        into = Directory('${dir.path}-synced');
+        into = Directory('${dir.path}-synced')..createSync();
         adding = File('${into.path}/none');
         addTearDown(() {
           if (into.existsSync()) into.deleteSync(recursive: true);
@@ -507,17 +508,12 @@ void main() {
           256,
           reason: 'objects/00 to objects/ff',
         );
-        // The logbook's own folder was new, so its parent names it.
-        expect(synced.map((s) => s.path), [
-          into.parent.path,
-          '${into.path}/objects',
-          into.path,
-        ]);
+        expect(synced.map((s) => s.path), ['${into.path}/objects', into.path]);
         synced.clear();
         // Already there: written out again, in case an earlier process made
         // them and was cut off before writing them out.
         Logbook.open(into, syncToDisk: recordingInto(into))!.close();
-        // Its parent is not opened again: it may not be readable.
+        // The logbook's parent is never opened: it may not be readable.
         expect(synced.map((s) => s.path), ['${into.path}/objects', into.path]);
       });
 
@@ -539,11 +535,12 @@ void main() {
             entries: LogbookEntry.length,
           ),
         ]);
-        // The same bytes again: already kept, their folder written out
-        // anyway, before the second entry.
+        // The same bytes again: already kept, the file and its folder
+        // written out anyway, before the second entry.
         synced.clear();
         add(writing, a);
         expect(synced, [
+          (path: adding.path, kept: true, entries: LogbookEntry.length),
           (path: prefixOf(a), kept: true, entries: LogbookEntry.length),
           (
             path: entriesOf(into).path,
@@ -568,7 +565,7 @@ void main() {
           ('objects/', 'objects'),
           ('first entry', 'first-entry'),
         ]) {
-          final d = Directory('${into.path}-$name');
+          final d = Directory('${into.path}-$name')..createSync();
           addTearDown(() => d.deleteSync(recursive: true));
           var opened = false;
           final writing = Logbook.open(
@@ -599,13 +596,18 @@ void main() {
     });
 
     test('an entry that cannot be written out is taken back off', () {
-      final d = Directory('${dir.path}-taken-back');
+      final d = Directory('${dir.path}-taken-back')..createSync();
       addTearDown(() => d.deleteSync(recursive: true));
-      var failEntries = false;
+      // The length of `entries` at each time it is written out.
+      final entriesSynced = <int>[];
+      var failNextEntries = false;
       final writing = Logbook.open(
         d,
         syncToDisk: (entity) {
-          if (failEntries && entity.path.endsWith('/entries')) {
+          if (!entity.path.endsWith('/entries')) return;
+          entriesSynced.add(File(entity.path).lengthSync());
+          if (failNextEntries) {
+            failNextEntries = false;
             throw FileSystemException('cannot write out', entity.path);
           }
         },
@@ -613,35 +615,47 @@ void main() {
       addTearDown(writing.close);
       writing.add(bytesOf('first'));
       final before = File('${d.path}/entries').lengthSync();
-      failEntries = true;
+      entriesSynced.clear();
+      failNextEntries = true;
       expect(
         () => writing.add(bytesOf('second')),
         throwsA(isA<FileSystemException>()),
       );
       expect(File('${d.path}/entries').lengthSync(), before);
-      failEntries = false;
+      // Written out with the entry, which failed, then again once it was
+      // taken back off.
+      expect(entriesSynced, [before + LogbookEntry.length, before]);
       writing.add(bytesOf('second'));
       expect((writing.check() as Intact).count, 2);
     });
 
-    test('a folder made on opening whose parent cannot be written out is '
-        'removed, so the next open makes it and writes it out again', () {
-      final top = Directory('${dir.path}-top')..createSync();
-      addTearDown(() => top.deleteSync(recursive: true));
-      final nested = Directory('${top.path}/a/b/log');
+    test('opens only a folder that is already there, and makes nothing '
+        'outside it', () {
+      final absent = Directory('${dir.path}-absent/log');
       expect(
-        () => Logbook.open(
-          nested,
-          syncToDisk: (entity) => entity.path == top.path
-              ? throw FileSystemException('cannot write out', entity.path)
-              : null,
+        () => Logbook.open(absent),
+        throwsA(
+          isA<FileSystemException>().having((e) => e.path, 'path', absent.path),
         ),
-        throwsA(isA<FileSystemException>()),
       );
-      expect(Directory('${top.path}/a').existsSync(), isFalse);
+      expect(Directory('${dir.path}-absent').existsSync(), isFalse);
+    });
+
+    test('writes out a reused object\'s file, which may have been copied in '
+        'and not be on disk', () {
+      final d = Directory('${dir.path}-reused')..createSync();
+      addTearDown(() => d.deleteSync(recursive: true));
       final synced = <String>[];
-      Logbook.open(nested, syncToDisk: (e) => synced.add(e.path))!.close();
-      expect(synced.take(3), [top.path, '${top.path}/a', '${top.path}/a/b']);
+      final writing = Logbook.open(d, syncToDisk: (e) => synced.add(e.path))!;
+      addTearDown(writing.close);
+      final bytes = bytesOf('copied in');
+      final hex = ObjectId.of(bytes).hex;
+      final copied = File(
+        '${d.path}/objects/${hex.substring(0, 2)}/${hex.substring(2)}',
+      )..writeAsBytesSync(bytes);
+      synced.clear();
+      writing.add(bytes);
+      expect(synced.first, copied.path);
     });
 
     test('opens a logbook whose parent its user may enter but not read', () {
@@ -650,7 +664,7 @@ void main() {
         Process.runSync('chmod', ['700', outer.path]);
         outer.deleteSync(recursive: true);
       });
-      final inner = Directory('${outer.path}/logbook');
+      final inner = Directory('${outer.path}/logbook')..createSync();
       Logbook.open(inner)!.close();
       Process.runSync('chmod', ['300', outer.path]);
       final reopened = Logbook.open(inner)!;

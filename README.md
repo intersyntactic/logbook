@@ -182,15 +182,19 @@ were lost, the resend keeps them and is answered `ok <id>`. The 96 bytes that ch
 (above) are its own check, and never an id on the socket.
 
 `ok` means the entry and its bytes outlast the service crashing or being
-killed, and a power cut. Opening the logbook makes `objects/` and all 256
-of its `objects/<2>/` folders and writes them, and the folders naming them,
-out to disk, every time, so folders an earlier process made and never
-wrote out are written out too. Each `add` then writes its bytes to a
+killed, and a power cut. The logbook's folder must already be there, made
+and written out to disk by whoever sets the logbook up: opening never makes
+it, since only the folder holding it can say its name. Opening makes
+`objects/` and all 256 of its `objects/<2>/` folders inside it, and writes
+`objects/` and the logbook's folder out to disk every time, so folders an
+earlier process made and never wrote out are written out too. Each `add` then writes its bytes to a
 temporary file, flushes it and writes it out to disk, renames it into its
 folder, and writes that folder out, before it adds the entry; it flushes
 the entry and writes it out before it answers. An entry that cannot be
 written out is taken back off before the add fails, so nothing it failed
-to write out can be read, or acknowledged, as in. Writing out goes through the C library: `fsync` on
+to write out can be read, or acknowledged, as in; the shorter file is
+written out too. Bytes already in their folder (copied in, say) are written
+out before their entry, since they are not known to be on disk. Writing out goes through the C library: `fsync` on
 Linux, `F_FULLFSYNC` on macOS, where `fsync` stops at the drive's cache (a
 macOS file system that cannot do it fails rather than doing less). An add
 that is cut off partway leaves at most bytes no entry names, which nothing
@@ -207,7 +211,7 @@ that failed, so it can name the wrong cause; that it failed is always
 right.
 
 The service treats an entry whose bytes are missing (a hole) as an entry that
-went in but whose chain it can't know. A logbook written before 0.7.3 can hold
+went in but whose chain it can't know. A logbook written before 0.8.0 can hold
 one from a power cut, and an object that no longer hashes to its name is one
 too.
 

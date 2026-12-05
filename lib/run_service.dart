@@ -87,7 +87,12 @@ Future<int> _run(
   } on Exception catch (e) {
     return fail('$senders: $e');
   }
-  final logbook = Logbook.open(Directory(dir));
+  final Logbook? logbook;
+  try {
+    logbook = Logbook.open(Directory(dir));
+  } on FileSystemException catch (e) {
+    return fail('$dir: $e');
+  }
   if (logbook == null) {
     return fail('the logbook cannot name its own code; see the README');
   }
