@@ -2,26 +2,32 @@
 
 ## 0.7.3
 
-- **`add` keeps the bytes before it adds their entry**, and writes the
-  folders to disk first: the object's file is flushed and renamed in, its
-  `objects/<2>/` folder is written out (with `objects/` and the logbook's
-  folder when the add made them), then the entry is added and flushed, and
-  the first entry also writes out the folder naming `entries`. An add that
-  fails, crashes or loses power partway leaves at most bytes no entry names,
-  which nothing reads, never an entry whose bytes are missing. Before, the
-  entry went in first, so a failed add or a power cut could leave a hole.
-- Folders are written out through the C library (`dart:ffi`, no new
-  package): `fsync` on Linux, `F_FULLFSYNC` on macOS, where `fsync` stops
-  at the drive's cache. `Logbook.open` takes `syncFolder`, which does this
-  by default. Other systems throw `UnsupportedError` when an add writes.
-- **A failed `add` throws the `FileSystemException` that stopped it and has
-  added nothing**, so adding again records the bytes once. `ObjectNotKept`
-  is no longer thrown and is deprecated.
+- **`add` keeps the bytes before it adds their entry, and writes both out
+  to disk**: the object's file is flushed and renamed into its folder, the
+  folder is written out, then the entry is added and written out before
+  `add` returns. An add cut off by a crash or a power cut leaves at most
+  bytes no entry names, which nothing reads, never an entry whose bytes are
+  missing. Before, the entry went in first, so a failed add or a power cut
+  could leave a hole.
+- **Opening makes every folder an add files into**: `objects/` and all 256
+  `objects/<2>/` folders, written out to disk with the folders naming them
+  on every open, so a folder an earlier process made and never wrote out is
+  written out too, and no add ever makes a folder.
+- Writing out goes through the C library (`dart:ffi`, no new package):
+  `fsync` on Linux, `F_FULLFSYNC` on macOS, where `fsync` stops at the
+  drive's cache. A macOS file system that cannot do `F_FULLFSYNC` fails
+  rather than doing less. `Logbook.open` takes `syncToDisk`, which does this
+  by default. Other systems throw `UnsupportedError` when a logbook opens.
+- **A failed `add` throws the `FileSystemException` that stopped it.** One
+  thrown before the entry is written adds nothing, so adding again records
+  the bytes once; one thrown while the entry is written or written out may
+  have left it in, which `check()` tells. `ObjectNotKept` is no longer
+  thrown and is deprecated.
 - In the service, a read record that cannot be kept now adds nothing, so
   failing storage no longer grows the logbook with holes.
-- Cost: one folder written out per add, about 6 ms on macOS. Not yet proven
-  by pulling the plug: see issue 13.
-- **The code hash changes**: `fee9d27f3aeed11c49d1fc61c9d2341f87fc7a7008d8b3908a30f0f43921ec30`.
+- Cost: two writes out per add, about 6 ms on macOS. Not yet proven by
+  pulling the plug: see issue 13.
+- **The code hash changes**: `cb325c683e2257cf9d81f521703716a4fa9760ead8b59bc1caca4e0b32c30412`.
 
 ## 0.7.2
 

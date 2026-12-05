@@ -63,19 +63,20 @@
 /// The logbook reads that file and never writes it.
 ///
 /// It imports `dart:convert`, `dart:io`, `dart:typed_data`, this package's
-/// `code_hash.dart`, which works out a code hash for any program
+/// `src/sync_to_disk.dart`, which writes a file or folder out to disk through
+/// the C library (`dart:ffi`: `fsync` on Linux, `F_FULLFSYNC` on macOS),
+/// this package's `code_hash.dart`, which works out a code hash for any program
 /// ([codeHash], [CodeFolder]) and is exported for programs that name their
 /// own code the same way, and `is_logbook_format`, which holds the entry's bytes ([LogbookEntry],
 /// [EntryHash]) and re-exports `is_content_id`, which holds the sha256 every
 /// name is made with, [ObjectId] and [FileSetId]. An import added here
 /// changes the hash like any other edit, so the person sees it.
 ///
-/// Everything is synchronous: when [Logbook.add] returns, its entry and its
-/// bytes have been written and flushed, so they outlast this process
-/// crashing, and one write must not interleave with another. They may not
-/// outlast a power cut: the renames that keep objects and the first
-/// creation of `entries` are not flushed to their folder, which Dart has no
-/// call for. [Logbook.check] reports what a power cut lost.
+/// Everything is synchronous: when [Logbook.add] returns, its bytes, the
+/// folder naming them and its entry have been written out to disk, in that
+/// order, so they outlast this process crashing and a power cut, and one
+/// write must not interleave with another. Opening writes out every folder
+/// an add files into. [Logbook.check] reports what was lost all the same.
 library;
 
 import 'dart:convert';
@@ -87,7 +88,7 @@ import 'package:is_logbook_format/is_logbook_format.dart';
 
 import 'code_hash.dart' as code_hash;
 import 'code_hash.dart' show CodeFolder, measuredCodeHash;
-import 'src/folder_sync.dart';
+import 'src/sync_to_disk.dart';
 
 export 'code_hash.dart';
 
@@ -116,9 +117,9 @@ final class Intact extends LogbookCheck {
 /// bytes before it as they are. [torn] counts the bytes after the last whole
 /// entry, left by a write a crash cut short, which the next [Logbook.add]
 /// cuts off. [missing] numbers the entries whose object is not in
-/// `objects/`: a crash between an entry and its object, an object removed
-/// since, or an [Logbook.add] still under way in another process. Copying
-/// the object's file in from another copy of the logbook restores it.
+/// `objects/`: an object removed since, or a power cut in a logbook written
+/// before 0.7.3, which added entries before their objects. Copying the
+/// object's file in from another copy of the logbook restores it.
 final class Broken extends LogbookCheck {
   const Broken(this.entries, this.torn, this.missing);
   final List<int> entries;
@@ -141,7 +142,7 @@ final class CorruptObject implements Exception {
 /// No longer thrown. [Logbook.add] keeps the bytes before it adds their
 /// entry, so an add that cannot keep them adds nothing and throws the
 /// [FileSystemException] itself.
-@Deprecated('Logbook.add no longer throws it: a failed add adds no entry')
+@Deprecated('Logbook.add no longer throws it: it keeps the bytes first')
 final class ObjectNotKept extends FileSystemException {
   ObjectNotKept(this.id, FileSystemException cause)
     : super(
@@ -160,7 +161,7 @@ final class Logbook {
     this.codeHash,
     this._writer,
     this._claim,
-    this._syncFolder,
+    this._syncToDisk,
   );
 
   /// Holds `objects/`, `entries`, `approved`, `lock` and, while a logbook has
@@ -195,8 +196,8 @@ final class Logbook {
   final RandomAccessFile _claim;
   var _open = true;
 
-  /// Writes a folder's entries to disk ([syncFolderToDisk] by default).
-  final void Function(Directory folder) _syncFolder;
+  /// Writes a file or a folder out to disk ([syncToDisk] by default).
+  final void Function(FileSystemEntity entity) _syncToDisk;
 
   /// A logbook writing into [dir], which it claims for this process until
   /// [close] (see the library comment). Throws a [StateError] when [dir] is
@@ -208,12 +209,13 @@ final class Logbook {
   /// code writes none. Throws a [StateError] when [builtDefine] is not a
   /// code hash, or, run from source, is not this code's. A relative [dir] is
   /// resolved when it opens, so the logbook stays where it is when the
-  /// working directory moves. [syncFolder] writes a folder's entries to
-  /// disk, which [add] does before it adds the entry naming what it kept
-  /// there: [syncFolderToDisk] by default.
+  /// working directory moves. [syncToDisk] writes a file or a folder out to
+  /// disk ([syncToDisk] from this package by default): opening writes out
+  /// every folder [add] files into, and [add] writes out what it keeps
+  /// before the entry naming it, and the entry before it returns.
   static Logbook? open(
     Directory dir, {
-    void Function(Directory folder) syncFolder = syncFolderToDisk,
+    void Function(FileSystemEntity entity) syncToDisk = syncToDisk,
   }) {
     final codeHash = code_hash.codeHash(
       folders: _ownFolders,
@@ -222,7 +224,7 @@ final class Logbook {
     );
     if (codeHash == null) return null;
     dir = dir.absolute;
-    dir.createSync(recursive: true);
+    _makeFolders(dir, syncToDisk);
     _sweep(dir);
     final writer = File('${dir.path}/writer.$pid');
     while (true) {
@@ -238,12 +240,42 @@ final class Logbook {
       final claim = writer.openSync(mode: FileMode.append);
       claim.lockSync(FileLock.blockingExclusive);
       if (writer.existsSync()) {
-        return Logbook._(dir, codeHash, writer, claim, syncFolder);
+        return Logbook._(dir, codeHash, writer, claim, syncToDisk);
       }
       // Another process's [_sweep] took it, unlocked, for a dead process's
       // and deleted it before this lock: claim it again.
       claim.closeSync();
     }
+  }
+
+  /// Makes [dir], `objects/` and its 256 folders, and writes out to disk
+  /// every folder that names one of them, whether this open made it or an
+  /// earlier process did, so an [add] files into folders already on disk
+  /// and never makes one.
+  static void _makeFolders(
+    Directory dir,
+    void Function(FileSystemEntity entity) syncToDisk,
+  ) {
+    final made = <Directory>[];
+    for (
+      var d = dir;
+      !d.existsSync() && d.parent.path != d.path;
+      d = d.parent
+    ) {
+      made.add(d);
+    }
+    dir.createSync(recursive: true);
+    for (final d in made.reversed) {
+      syncToDisk(d.parent);
+    }
+    final objects = Directory('${dir.path}/objects')..createSync();
+    for (var i = 0; i < 256; i++) {
+      Directory('${objects.path}/${i.toRadixString(16).padLeft(2, '0')}')
+          .createSync();
+    }
+    syncToDisk(objects);
+    syncToDisk(dir);
+    syncToDisk(dir.parent);
   }
 
   /// Deletes the claims of processes that ended without closing: a claim
@@ -315,12 +347,15 @@ final class Logbook {
 
   /// Keeps [bytes], adds an entry naming them, and returns their id. Every
   /// call adds an entry, so the same bytes added twice have two entries. The
-  /// object is kept, and it and its folders are written to disk, before the
-  /// entry goes in: an add that fails, crashes or loses power partway
-  /// leaves at most bytes no entry names, which nothing reads, never an
-  /// entry naming an object that is not here. Throws the
-  /// [FileSystemException] that stopped it, having added no entry, so
-  /// adding again records the bytes once.
+  /// object is kept and its folder written out to disk before the entry goes
+  /// in, and the entry is written out before this returns: an add cut off
+  /// by a crash or a power cut leaves at most bytes no entry names, which
+  /// nothing reads, never an entry naming an object that is not here.
+  ///
+  /// Throws the [FileSystemException] that stopped it. One thrown before the
+  /// entry is written (keeping the bytes, or writing out a folder) adds
+  /// nothing, so adding again records the bytes once. One thrown while the
+  /// entry is written or written out may leave it in: [check] tells.
   ObjectId add(Uint8List bytes) => _add(bytes).object;
 
   /// Adds as [add] does, and returns the hash of the entry it wrote, which a
@@ -360,29 +395,18 @@ final class Logbook {
 
   /// Writes [bytes] as [id] when that name is absent or no longer holds them.
   /// The temporary file is named for this process, which no other logbook
-  /// shares.
-  ///
-  /// Then writes its folder out to disk, whether or not it wrote the bytes:
-  /// an object found here may be one an add left before it was cut off,
-  /// renamed in but not yet on disk. A folder this call made is written out
-  /// in the folder holding it too. One made by an add that was cut off
-  /// before writing it out is left to the system's own write-back, which
-  /// takes seconds: a power cut inside those seconds can still lose it.
+  /// shares. Then writes the object's folder out to disk, whether or not it
+  /// wrote the bytes: an object found here may be one an add left before it
+  /// was cut off, renamed in but not yet on disk. The folder itself was
+  /// made, and written out, when the logbook opened.
   void _keep(ObjectId id, Uint8List bytes) {
     final file = _object(id);
-    final prefix = file.parent;
-    final objects = prefix.parent;
     if (!file.existsSync() || ObjectId.of(file.readAsBytesSync()) != id) {
-      final madeObjects = !objects.existsSync();
-      final madePrefix = !prefix.existsSync();
-      prefix.createSync(recursive: true);
       final tmp = File('${file.path}.$pid.tmp');
       tmp.writeAsBytesSync(bytes, flush: true);
       tmp.renameSync(file.path);
-      if (madeObjects) _syncFolder(dir);
-      if (madePrefix) _syncFolder(objects);
     }
-    _syncFolder(prefix);
+    _syncToDisk(file.parent);
   }
 
   /// The bytes named [id], or null when they are not here. Throws
@@ -396,7 +420,6 @@ final class Logbook {
   }
 
   EntryHash _enter(ObjectId object) {
-    dir.createSync(recursive: true);
     // Locked, so another process writing here chains from this entry rather
     // than from the same one. Closing `lock` releases it.
     final lock = File('${dir.path}/lock').openSync(mode: FileMode.append);
@@ -405,13 +428,15 @@ final class Logbook {
       final f = File('${dir.path}/entries').openSync(mode: FileMode.append);
       try {
         final previous = _lastEntry(f);
+        // Before the first entry, the folder naming `entries` is written out,
+        // whichever add created the file: a failure there adds nothing.
+        if (previous == EntryHash.origin) _syncToDisk(dir);
         final entry = LogbookEntry(previous, codeHash, object).encode();
         f.setPositionSync(f.lengthSync());
         f.writeFromSync(entry);
-        f.flushSync();
-        // The first entry also writes out the folder naming `entries`,
-        // whichever add created the file, so the file outlasts a power cut.
-        if (previous == EntryHash.origin) _syncFolder(dir);
+        // Written out to disk before the add returns; on macOS a plain flush
+        // would stop at the drive's cache.
+        _syncToDisk(File('${dir.path}/entries'));
         return EntryHash.of(entry);
       } finally {
         f.closeSync();

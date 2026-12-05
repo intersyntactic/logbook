@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_logbook/is_logbook.dart';
-import 'package:is_logbook/src/folder_sync.dart';
+import 'package:is_logbook/src/sync_to_disk.dart';
 import 'package:is_logbook_format/is_logbook_format.dart';
 import 'package:test/test.dart';
 
@@ -336,7 +336,13 @@ void main() {
       logbook.close();
       expect(() => logbook.add(bytesOf('late')), throwsStateError);
       expect(entries().existsSync(), isFalse);
-      expect(Directory('${dir.path}/objects').existsSync(), isFalse);
+      // Opening made objects/ and its folders; nothing was kept in them.
+      expect(
+        Directory('${dir.path}/objects')
+            .listSync(recursive: true)
+            .whereType<File>(),
+        isEmpty,
+      );
     });
   });
 
@@ -442,111 +448,166 @@ void main() {
 
     test('keeps the object before the entry, so a failed add adds nothing, '
         'and adding again records the bytes once', () {
-      final objects = Directory('${dir.path}/objects')..createSync();
-      Process.runSync('chmod', ['555', objects.path]);
-      addTearDown(() => Process.runSync('chmod', ['755', objects.path]));
-      expect(
-        () => logbook.add(bytesOf('cannot be kept')),
-        throwsA(isA<FileSystemException>()),
+      final bytes = bytesOf('cannot be kept');
+      final folder = Directory(
+        '${dir.path}/objects/${ObjectId.of(bytes).hex.substring(0, 2)}',
       );
+      Process.runSync('chmod', ['555', folder.path]);
+      addTearDown(() => Process.runSync('chmod', ['755', folder.path]));
+      expect(() => logbook.add(bytes), throwsA(isA<FileSystemException>()));
       expect(entries().existsSync() ? entriesBytes() : <int>[], isEmpty);
-      Process.runSync('chmod', ['755', objects.path]);
-      final id = logbook.add(bytesOf('cannot be kept'));
-      final check = logbook.check() as Intact;
-      expect(check.count, 1);
-      expect(logbook.get(id), bytesOf('cannot be kept'));
+      Process.runSync('chmod', ['755', folder.path]);
+      final id = logbook.add(bytes);
+      expect((logbook.check() as Intact).count, 1);
+      expect(logbook.get(id), bytes);
     });
 
-    group('writes folders out to disk before the entry', () {
-      /// Each folder written out, with whether the object being added was
-      /// in its file and how long `entries` was when it was.
-      late List<({String folder, bool kept, int entries})> synced;
-      late Logbook writing;
+    group('writes out to disk', () {
+      /// Each file or folder written out, with whether the object being
+      /// added was in its file and how long `entries` was when it was.
+      late List<({String path, bool kept, int entries})> synced;
       late Directory into;
       late File adding;
+
+      File entriesOf(Directory d) => File('${d.path}/entries');
+
+      void Function(FileSystemEntity) recordingInto(Directory d) =>
+          (entity) => synced.add((
+            path: entity.path,
+            kept: adding.existsSync(),
+            entries: entriesOf(d).existsSync() ? entriesOf(d).lengthSync() : 0,
+          ));
 
       setUp(() {
         synced = [];
         into = Directory('${dir.path}-synced');
-        addTearDown(() => into.deleteSync(recursive: true));
-        writing = Logbook.open(
-          into,
-          syncFolder: (folder) => synced.add((
-            folder: folder.path,
-            kept: adding.existsSync(),
-            entries: File('${into.path}/entries').existsSync()
-                ? File('${into.path}/entries').lengthSync()
-                : 0,
-          )),
-        )!;
-        addTearDown(writing.close);
+        adding = File('${into.path}/none');
+        addTearDown(() {
+          if (into.existsSync()) into.deleteSync(recursive: true);
+        });
       });
 
       String prefixOf(Uint8List bytes) =>
           '${into.path}/objects/${ObjectId.of(bytes).hex.substring(0, 2)}';
 
       /// Adds [bytes] through [writing], watching for their object's file.
-      void add(Uint8List bytes) {
+      void add(Logbook writing, Uint8List bytes) {
         adding = File(
           '${prefixOf(bytes)}/${ObjectId.of(bytes).hex.substring(2)}',
         );
         writing.add(bytes);
       }
 
-      test('the logbook, objects/ and the object\'s folder when each is new, '
-          'and only the object\'s folder after', () {
-        final a = bytesOf('a');
-        add(a);
-        expect(synced, [
-          (folder: into.path, kept: true, entries: 0),
-          (folder: '${into.path}/objects', kept: true, entries: 0),
-          (folder: prefixOf(a), kept: true, entries: 0),
-          // The first entry writes out the folder naming `entries`.
-          (folder: into.path, kept: true, entries: LogbookEntry.length),
-        ]);
-        // The same bytes again: already kept, its folder written out anyway,
-        // before the second entry.
-        synced.clear();
-        add(a);
-        expect(synced, [
-          (folder: prefixOf(a), kept: true, entries: LogbookEntry.length),
-        ]);
-      });
-
-      test('an empty `entries` an add left before it was cut off is still '
-          'written out with the first entry', () {
-        File('${into.path}/entries').createSync();
-        add(bytesOf('c'));
-        expect(synced.last, (
-          folder: into.path,
-          kept: true,
-          entries: LogbookEntry.length,
-        ));
-      });
-
-      test('a folder that cannot be written out stops the add', () {
-        final failing = Logbook.open(
-          Directory('${into.path}-failing'),
-          syncFolder: (folder) =>
-              throw FileSystemException('cannot write out', folder.path),
-        )!;
-        addTearDown(() {
-          failing.close();
-          Directory('${into.path}-failing').deleteSync(recursive: true);
-        });
+      test('on opening, every folder an add files into, and the folders that '
+          'name them, even ones an earlier process made', () {
+        final writing = Logbook.open(into, syncToDisk: recordingInto(into))!;
+        writing.close();
         expect(
-          () => failing.add(bytesOf('b')),
-          throwsA(isA<FileSystemException>()),
+          Directory('${into.path}/objects').listSync().length,
+          256,
+          reason: 'objects/00 to objects/ff',
         );
-        expect(failing.check(), isA<NoLogbook>());
+        // The logbook's own folder was new, so its parent names it.
+        expect(synced.map((s) => s.path), [
+          into.parent.path,
+          '${into.path}/objects',
+          into.path,
+          into.parent.path,
+        ]);
+        synced.clear();
+        // Already there: written out again, in case an earlier process made
+        // them and was cut off before writing them out.
+        Logbook.open(into, syncToDisk: recordingInto(into))!.close();
+        expect(synced.map((s) => s.path), [
+          '${into.path}/objects',
+          into.path,
+          into.parent.path,
+        ]);
+      });
+
+      test('on adding, the object\'s folder before the entry, and the entry '
+          'before it returns', () {
+        final writing = Logbook.open(into, syncToDisk: recordingInto(into))!;
+        addTearDown(writing.close);
+        synced.clear();
+        final a = bytesOf('a');
+        add(writing, a);
+        expect(synced, [
+          (path: prefixOf(a), kept: true, entries: 0),
+          // Before the first entry, the folder naming `entries`.
+          (path: into.path, kept: true, entries: 0),
+          (
+            path: entriesOf(into).path,
+            kept: true,
+            entries: LogbookEntry.length,
+          ),
+        ]);
+        // The same bytes again: already kept, their folder written out
+        // anyway, before the second entry.
+        synced.clear();
+        add(writing, a);
+        expect(synced, [
+          (path: prefixOf(a), kept: true, entries: LogbookEntry.length),
+          (
+            path: entriesOf(into).path,
+            kept: true,
+            entries: 2 * LogbookEntry.length,
+          ),
+        ]);
+      });
+
+      test('the folder naming an empty `entries` an add left behind is '
+          'written out before the first entry', () {
+        final writing = Logbook.open(into, syncToDisk: recordingInto(into))!;
+        addTearDown(writing.close);
+        entriesOf(into).createSync();
+        synced.clear();
+        add(writing, bytesOf('c'));
+        expect(synced[1], (path: into.path, kept: true, entries: 0));
+      });
+
+      test('a sync that fails before the entry is written adds nothing', () {
+        for (final (failing, name) in [
+          ('objects/', 'objects'),
+          ('first entry', 'first-entry'),
+        ]) {
+          final d = Directory('${into.path}-$name');
+          addTearDown(() => d.deleteSync(recursive: true));
+          var opened = false;
+          final writing = Logbook.open(
+            d,
+            syncToDisk: (entity) {
+              final failsHere = failing == 'first entry'
+                  ? entity.path == d.path
+                  : entity.path.contains('/objects/');
+              if (opened && failsHere) {
+                throw FileSystemException('cannot write out', entity.path);
+              }
+            },
+          )!;
+          addTearDown(writing.close);
+          opened = true;
+          expect(
+            () => writing.add(bytesOf('b')),
+            throwsA(isA<FileSystemException>()),
+            reason: failing,
+          );
+          expect(
+            !entriesOf(d).existsSync() || entriesOf(d).lengthSync() == 0,
+            isTrue,
+            reason: failing,
+          );
+        }
       });
     });
 
-    test('writes a real folder out to disk, and names the error for a folder '
-        'that is not there', () {
-      syncFolderToDisk(dir);
+    test('writes a real file and folder out to disk, and names the error for '
+        'one that is not there', () {
+      logbook.add(bytesOf('on disk'));
+      syncToDisk(dir);
+      syncToDisk(entries());
       expect(
-        () => syncFolderToDisk(Directory('${dir.path}/not-here')),
+        () => syncToDisk(Directory('${dir.path}/not-here')),
         throwsA(
           isA<FileSystemException>().having(
             (e) => e.osError?.errorCode,

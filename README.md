@@ -182,22 +182,24 @@ were lost, the resend keeps them and is answered `ok <id>`. The 96 bytes that ch
 (above) are its own check, and never an id on the socket.
 
 `ok` means the entry and its bytes outlast the service crashing or being
-killed, and a power cut. Each `add` keeps the bytes first: it writes them to
-a temporary file and flushes it, renames it into `objects/<2>/`, and writes
-that folder out to disk (through the C library: `fsync` on Linux,
-`F_FULLFSYNC` on macOS, where `fsync` stops at the drive's cache), along with
-any folder the add had to make. Only then does it add the entry and flush
-`entries`, and the first entry writes out the folder naming `entries` too. An
-add that fails or is cut off partway leaves at most bytes no entry names,
-never an entry whose bytes are missing.
+killed, and a power cut. Opening the logbook makes `objects/` and all 256
+of its `objects/<2>/` folders and writes them, and the folders naming them,
+out to disk, every time, so folders an earlier process made and never
+wrote out are written out too. Each `add` then writes its bytes to a
+temporary file and flushes it, renames it into its folder, and writes that
+folder out to disk, before it adds the entry; it writes the entry out to
+disk before it answers. Writing out goes through the C library: `fsync` on
+Linux, `F_FULLFSYNC` on macOS, where `fsync` stops at the drive's cache (a
+macOS file system that cannot do it fails rather than doing less). An add
+that is cut off partway leaves at most bytes no entry names, which nothing
+reads, never an entry whose bytes are missing. An add that fails before
+writing its entry adds nothing; one that fails while writing or writing out
+the entry may have added it, which `check()` tells.
 
-What is left: a folder an add made and was cut off before writing out is
-left to the system's own write-back, which takes seconds, so a power cut in
-those seconds, after a later add reused the folder, can still lose it. The
-order is reasoned, not yet proven by pulling the plug; how to prove it is in
-[issue 13](https://github.com/intersyntactic/logbook/issues/13). The cost is
-one folder written out per `add`: about 6 ms on macOS, where it flushes the
-drive's cache.
+The order is reasoned, not yet proven by pulling the plug; how to prove it
+is in [issue 13](https://github.com/intersyntactic/logbook/issues/13). The
+cost is two writes out per `add` (the object's folder and the entry): about
+6 ms on macOS, where each flushes the drive's cache.
 
 The service treats an entry whose bytes are missing (a hole) as an entry that
 went in but whose chain it can't know. A logbook written before 0.7.3 can hold

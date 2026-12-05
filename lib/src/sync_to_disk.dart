@@ -2,15 +2,16 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 
-/// Writes [folder]'s own entries (the names of the files in it) to disk, so
-/// a file renamed into it is still there after a power cut. On Linux that is
-/// `fsync`; on macOS `fcntl(F_FULLFSYNC)`, since there `fsync` stops at the
-/// drive's cache, falling back to `fsync` where the file system has no
-/// F_FULLFSYNC. Throws a [FileSystemException] when the folder cannot be
+/// Writes [entity], a file or a folder, out to disk: a file's bytes, or a
+/// folder's own entries (the names of the files in it), so they outlast a
+/// power cut. On Linux that is `fsync`; on macOS `fcntl(F_FULLFSYNC)`, since
+/// there `fsync` stops at the drive's cache. A file system on macOS that
+/// cannot do F_FULLFSYNC fails, rather than being written out less than
+/// this promises. Throws a [FileSystemException] when [entity] cannot be
 /// opened or written out, and an [UnsupportedError] on any other system.
-void syncFolderToDisk(Directory folder) => _Libc.here.syncFolder(folder);
+void syncToDisk(FileSystemEntity entity) => _Libc.here.syncToDisk(entity);
 
-/// The few C library calls a folder sync takes, looked up in this process.
+/// The few C library calls a sync takes, looked up in this process.
 final class _Libc {
   _Libc._(this._macOS)
     : _open = _lib.lookupFunction<_OpenC, _OpenDart>('open'),
@@ -26,7 +27,7 @@ final class _Libc {
   static final here = Platform.isLinux || Platform.isMacOS
       ? _Libc._(Platform.isMacOS)
       : throw UnsupportedError(
-          'cannot sync a folder to disk on ${Platform.operatingSystem}',
+          'cannot write to disk on ${Platform.operatingSystem}',
         );
 
   static final _lib = DynamicLibrary.process();
@@ -46,11 +47,11 @@ final class _Libc {
   /// `F_FULLFSYNC` on macOS.
   static const _fullFsync = 51;
 
-  void syncFolder(Directory folder) {
-    final path = utf8.encode(folder.path);
+  void syncToDisk(FileSystemEntity entity) {
+    final path = utf8.encode(entity.path);
     final cPath = _malloc(path.length + 1);
     if (cPath == nullptr) {
-      throw FileSystemException('no memory to name', folder.path);
+      throw FileSystemException('no memory to name', entity.path);
     }
     // errno is read straight after the call that failed: free and close
     // may change it.
@@ -64,26 +65,26 @@ final class _Libc {
     } finally {
       _free(cPath);
     }
-    if (opened.fd < 0) throw _failed('cannot open', folder, opened.errno);
+    if (opened.fd < 0) throw _failed('cannot open', entity, opened.errno);
     final ({bool synced, int errno}) written;
     try {
       final synced = _macOS
-          ? _fcntl(opened.fd, _fullFsync) == 0 || _fsync(opened.fd) == 0
+          ? _fcntl(opened.fd, _fullFsync) == 0
           : _fsync(opened.fd) == 0;
       written = (synced: synced, errno: synced ? 0 : _errno().value);
     } finally {
       _close(opened.fd);
     }
     if (!written.synced) {
-      throw _failed('cannot write out', folder, written.errno);
+      throw _failed('cannot write out to disk', entity, written.errno);
     }
   }
 
   static FileSystemException _failed(
     String what,
-    Directory folder,
+    FileSystemEntity entity,
     int errno,
-  ) => FileSystemException(what, folder.path, OSError('', errno));
+  ) => FileSystemException(what, entity.path, OSError('', errno));
 }
 
 // `open` and `fcntl` are variadic in C; both are called with their fixed
