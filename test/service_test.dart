@@ -2377,6 +2377,8 @@ void main() {
         '$me -\n',
         '$me\n',
         'no-such-user-here turn\n',
+        // Looked up as a name, never read as an option to `id`.
+        '-r turn\n',
       ]) {
         expect(
           () => SenderTable.parse(bytesOf(bad)),
@@ -2637,6 +2639,8 @@ void main() {
     test('a decision is refused what an attached root is', () async {
       final unowned = ok(await sendAs(loop, 'turn\n-\nloose'));
       expect(await sendAs(airlock, allow(unowned)), 'refused parent-unowned');
+      // A deny dispatches nothing, so an entry no trajectory owns takes one.
+      ok(await sendAs(airlock, deny(unowned)));
       final unknown = 'c0' * 32;
       expect(await sendAs(airlock, allow(unknown)), 'refused unknown $unknown');
       for (final bad in [
@@ -2704,6 +2708,14 @@ void main() {
           .deleteSync();
       await restart();
       expect(await sendAs(airlock, deny(p)), 'refused hole $lost');
+      // Before any final word: on a loose entry too.
+      final loose = ok(await sendAs(loop, 'turn\n-\nloose'));
+      final early = ok(await sendAs(loop, 'turn\n-\nearly'));
+      final lostAfter = ok(await sendAs(loop, 'turn\n-\nlost after'));
+      lose(lostAfter);
+      await restart();
+      expect(await sendAs(airlock, allow(loose)), 'refused hole $lostAfter');
+      expect(await sendAs(airlock, deny(early)), 'refused hole $lostAfter');
     });
 
     test('a restart refuses exactly what the live service did', () async {

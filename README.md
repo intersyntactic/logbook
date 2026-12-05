@@ -343,8 +343,9 @@ starts a fresh logbook: none of an older logbook's chains carry across.
   `refused duplicate <id>`. A decision naming any other
   previous is `refused decision-not-root`, and one whose body doesn't read
   is `refused decision-body`.
-- An `Allow` is refused once its trajectory is closed or its mission ended;
-  a deny is accepted, since it dispatches nothing.
+- An `Allow` needs a trajectory (`refused parent-unowned` otherwise) and is
+  refused once it is closed or its mission ended; a deny is accepted on any
+  entry and after close, since it dispatches nothing.
 - Until a take, only a user the table lets send decisions may extend a
   decision's chain (`refused not-owner` otherwise), and closing never
   freezes it, so the airlock can always end it with an outcome.
@@ -353,10 +354,11 @@ starts a fresh logbook: none of an older logbook's chains carry across.
   decides on, since the hole may be a decision on it whose bytes were lost,
   and while whose that entry's chain is waits on lost bytes.
 - A chain's owner is unread when its start is a hole, or it is an attached
-  chain (a decision's included) whose parent's chain's owner is unread.
-  Anything that would extend such a chain, or attach to it, is refused
-  `hole <id>` naming the lost entry, never read as unowned or as not a
-  decision chain. Sending that entry's bytes again lifts it.
+  chain whose parent's chain's owner is unread. Attaching to such a chain,
+  or extending it, is refused `hole <id>` naming the lost entry, never read
+  as unowned or as not a decision chain. A decision's own chain is the one
+  exception: its owner is the sender table's, not the trajectory's, so the
+  airlock can still end it. Sending the lost entry's bytes again lifts it.
 
 Who owns what is read back from the logbook on every start, so a restart
 refuses exactly what the service refused before it. Each attached chain is

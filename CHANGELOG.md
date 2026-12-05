@@ -8,7 +8,8 @@
   entry's trajectory, and is its only decision (`refused decided-again
   <entry>`), as is a decision on any entry of a decision chain. A decision
   is known by its own body, so losing the bytes of the entry it decides on
-  never unregisters it. An `Allow` is refused after close; a deny isn't.
+  never unregisters it. An `Allow` needs a trajectory and is refused after
+  close; a deny is accepted on any entry and after close.
   Until a take, only a user the sender table lets send decisions extends a
   decision's chain, and close never freezes it. `outcome-of-proposed-action`
   is never a root. A decision is refused `hole <id>` while a hole comes
@@ -17,9 +18,10 @@
   that moves to them starts a fresh logbook; an older logbook's decisions
   and root outcomes would be refused if carried across.
 - **A chain whose owner is unread answers `hole <id>`.** Its start is a
-  hole, or it is an attached chain (a decision's included) whose parent's
-  chain's owner is unread. Extending it, attaching to it, or naming it as a
-  decision's previous is refused `hole <id>` naming the lost entry. Before,
+  hole, or it is an attached chain whose parent's chain's owner is unread.
+  Attaching to it, extending it, or naming it as a decision's previous is
+  refused `hole <id>` naming the lost entry; a decision's own chain is still
+  extended by its owner, the sender table's. Before,
   an attached chain whose trajectory's bytes were lost read as unowned, so
   any sender of its kind could extend it, and an attached root on it was
   `parent-unowned`. New refusals: `decided-again <id>`,
@@ -30,7 +32,7 @@
 - A reader's trajectory word for a decision, and for the outcomes after it,
   is the trajectory of the entry it decides on, not `-`.
 - Takes, the read allow-list and `not-yet` come in later parts.
-- **The code hash changes**: `ba719fca9a917584948401078b7eafe42f59cf3e731778161eb22f2699b886bc`.
+- **The code hash changes**: `b8c630d78a73380437b5abccc6f6f06515667886817d0fa34263f102d1293c1b`.
 
 ## 0.8.2
 

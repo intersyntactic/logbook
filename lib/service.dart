@@ -325,7 +325,9 @@ final class _SomeKinds extends _KindsRead {
 UserId? _uidOfUser(String user) {
   final uid =
       int.tryParse(user) ??
-      switch (Process.runSync('id', ['-u', user])) {
+      // `--` so a name starting with `-` is looked up, never read as an
+      // option (`id -u -r` prints this process's own uid).
+      switch (Process.runSync('id', ['-u', '--', user])) {
         final r when r.exitCode == 0 => int.tryParse(
           r.stdout.toString().trim(),
         ),
@@ -844,11 +846,12 @@ final class LogbookService {
     return null;
   }
 
-  /// Why [decision], a root, may not attach to
-  /// the entry it names; null when it may. It joins that entry's trajectory,
-  /// and is the entry's only decision. A deny may attach to an entry of any
-  /// kind and after close, since it dispatches nothing. An `Allow` is refused
-  /// once its trajectory is closed or its mission ended. A hole after the
+  /// Why [decision], a root, may not attach to the entry it names; null when
+  /// it may. It joins that entry's trajectory, and is the entry's only
+  /// decision. A deny may attach to an entry of any kind, on any chain or
+  /// none, and after close, since it dispatches nothing. An `Allow` needs a
+  /// trajectory, and is refused once it is closed or its mission ended. A
+  /// hole after the
   /// entry may be a decision on it whose bytes are lost, so none is accepted
   /// until the hole's bytes are sent again.
   String? _refuseDecision(DecisionBody decision) {
@@ -865,13 +868,15 @@ final class LogbookService {
     }
     // Whether a trajectory owns the chain waits on bytes that are lost.
     if (_ownerUnreadAt(start) case final hole?) return 'hole ${hole.hex}';
-    final trajectory = _trajectoryOf[start];
-    if (trajectory == null) return 'parent-unowned';
+    // Before any final word: a later hole may be a decision on it.
     final at = _position[proposal]!;
     for (final hole in _holes) {
       if (_position[hole]! > at) return 'hole ${hole.hex}';
     }
+    // A deny dispatches nothing, so it needs no trajectory, open or not.
     if (decision.head case AllowHead()) {
+      final trajectory = _trajectoryOf[start];
+      if (trajectory == null) return 'parent-unowned';
       if (_endedMissions.contains(trajectory.mission)) {
         return 'mission-ended ${trajectory.mission.hex}';
       }
