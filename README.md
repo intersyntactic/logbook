@@ -423,7 +423,11 @@ Each is a root, its body a JSON object naming the run's `started` entry:
   `*` may name any kind, and a count per kinds asked would let it add a
   record each time it named a new one. A subscription whose record cannot
   be written is refused and not counted, so the next one tries the same
-  record again: none is accepted until its record is in.
+  record again: none is accepted until its record is in. The cost, while
+  storage fails: each try leaves its entry line with no object (a hole),
+  one per try, as before 0.7.2. A refusal is counted whether or not its
+  record is written, since it grants nothing, so refusals still try to
+  write only at counts 1, 2, 4, 8 while storage fails.
 - `read-refused`, a refusal: `user` (null when the kernel named none),
   `refused` (`user-unknown`, `not-a-request`, `not-granted` with its
   `kind`, or `unknown`), and `count`. Refusals are counted per user and

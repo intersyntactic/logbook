@@ -509,14 +509,13 @@ final class ReadSocket {
   /// of two: the refusal is answered either way.
   void _count(UserId? user, ReadRefusal refusal) {
     final key = (user, refusal);
-    final count = (_refusals[key] ?? 0) + 1;
-    // Counted only once its record, when one is due, is written, so a
-    // record that failed is tried again rather than skipped.
-    if (_isRecorded(count) &&
-        !_logbook.record(ReadRefused(user, refusal, count))) {
-      return;
+    final count = _refusals[key] = (_refusals[key] ?? 0) + 1;
+    // Counted whether or not its record is written: a refusal grants
+    // nothing, and retrying a failed record at every refusal would write
+    // one entry per attempt while storage fails.
+    if (_isRecorded(count)) {
+      _logbook.record(ReadRefused(user, refusal, count));
     }
-    _refusals[key] = count;
   }
 
   /// Whether the [count]th of something is recorded: when it is a power of

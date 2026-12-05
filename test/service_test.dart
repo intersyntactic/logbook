@@ -1993,21 +1993,22 @@ void main() {
         expect(record(count(), 'read-accepted')['count'], 1);
       });
 
-      test('a refusal whose record fails is still refused, and its record is '
-          'tried again rather than skipped', () async {
+      test('while records fail, a refusal is still answered, and only counts '
+          '1, 2, 4, 8 try to write', () async {
         final objects = Directory('${dir.path}/objects');
+        final entries = File('${dir.path}/entries');
         Process.runSync('chmod', ['500', objects.path]);
         addTearDown(() => Process.runSync('chmod', ['700', objects.path]));
-        for (var i = 0; i < 3; i++) {
+        final before = entries.lengthSync();
+        for (var i = 0; i < 5; i++) {
           expect(
             await readAs(5002, 'subscribe started from start'),
             'refused not-granted started',
           );
         }
-        Process.runSync('chmod', ['700', objects.path]);
-        await readAs(5002, 'subscribe started from start');
-        // The count-1 record, which no try before could write.
-        expect(record(count(), 'read-refused')['count'], 1);
+        // Each failed try leaves its entry line, whose object is missing:
+        // three for counts 1, 2 and 4, not five.
+        expect(entries.lengthSync() - before, 3 * LogbookEntry.length);
       });
 
       test('a refusal, counted, and recorded at 1, 2, 4, 8 and on', () async {

@@ -7,7 +7,10 @@
   loop used to add one `read-accepted` entry per attempt. The count is
   never kept per anything the reader names, so a `*` reader naming new
   kinds adds no records. A subscription whose record fails is refused and
-  not counted, so none is accepted until its record is in.
+  not counted, so none is accepted until its record is in; while storage
+  fails, each such try leaves a hole, as every accepted subscription did
+  before. Refusals are counted whether or not their record is written, as
+  before, so they still write only at 1, 2, 4, 8 while storage fails.
 - **Wire change in `read-accepted`:** its `subscription` field is now
   `count`, the user's count rather than the run's. A reader of these
   records that reads `subscription` finds it gone. A `*` reader's
@@ -27,15 +30,12 @@
   that text cannot add a line to the protocol. The lines that carry only
   ids, kinds and lengths (`entry`, `caught-up`, `get`'s first line) are
   written as they are.
-- A refusal is counted only once its record, when one is due, is written,
-  as an accepted subscription now is: a refusal record that fails is tried
-  again at the next refusal rather than skipped.
 - A start that fails after binding a socket (its read socket's mode, or a
   logbook that cannot be read back) releases both listeners first, then
   removes their files; a file it cannot remove is left for the next start
   to replace, and the error that stopped the start is the one thrown. One
   cleanup covers every failure after the first bind.
-- **The code hash changes**: `796dc2f977b510fb7e6035865116a7a9e7c8e7f028797cf52098850f7d3ece37`.
+- **The code hash changes**: `ee04e2a5f26fc9c9472d83c84a0cded796fff67cc1531a6ee497d3688f529c8d`.
 
 ## 0.7.1
 
