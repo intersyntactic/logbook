@@ -324,6 +324,31 @@ is that trajectory's loop user, and it closes with the trajectory's mission:
     loop-launcher users-assigned-to-trajectory
     docking-station mission-ended trajectory-closed
 
+### Dispatch through the logbook
+
+The airlock's decisions and their outcomes follow stricter rules once the
+airlock writes `dispatch-through-logbook-started`. They hold for every chain
+rooted after the first one; a chain rooted before it keeps the rules above.
+
+- `airlock-decision-on-action` is a root that attaches by itself, with no
+  `attaching:` line (a table that lists it there is refused). Its first body
+  line names the entry it decides on, usually a proposal; an `Allow` then
+  has `pool <name>` and `valid-until <ms>` lines, and a deny has neither
+  (is_logbook_format's `DecisionBody`). It joins that entry's trajectory.
+- One decision per entry: a second is `refused decided-again <entry>`, and
+  so is a decision that names a decision chain as previous. Resending the
+  same bytes is still `refused duplicate <id>`. A decision naming any other
+  previous is `refused decision-not-root`, and one whose body doesn't read
+  is `refused decision-body`.
+- An `Allow` is refused once its trajectory is closed or its mission ended;
+  a deny is accepted, since it dispatches nothing.
+- Until a take, only a user the table lets send decisions may extend a
+  decision's chain (`refused not-owner` otherwise), and closing never
+  freezes it, so the airlock can always end it with an outcome.
+- `outcome-of-proposed-action` is never a root (`refused outcome-not-root`).
+- A decision is refused `hole <id>` while a hole comes after the entry it
+  decides on, since the hole may be a decision on it whose bytes were lost.
+
 Who owns what is read back from the logbook on every start, so a restart
 refuses exactly what the service refused before it. Each attached chain is
 judged by the `attaching:` line of the table in force when it was added,

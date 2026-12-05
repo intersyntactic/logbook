@@ -2426,4 +2426,225 @@ void main() {
       }
     });
   });
+
+  group('dispatch through the logbook', () {
+    const loop = 5001, airlock = 5002, driver = 5003;
+    const table =
+        '$loop users-assigned-to-trajectory proposed turn\n'
+        '$airlock dispatch-through-logbook-started airlock-decision-on-action '
+        'outcome-of-proposed-action mission-ended trajectory-closed\n'
+        '$driver outcome-of-proposed-action\n';
+    final trajectory = 'a1' * 32, mission = 'b1' * 32;
+
+    /// The user on the other end of the next socket.
+    var user = loop;
+
+    Future<String> sendAs(int as, String request) {
+      user = as;
+      return send(socket, request);
+    }
+
+    String ok(String answer) {
+      expect(answer, startsWith('ok '));
+      return answer.substring('ok '.length);
+    }
+
+    Future<void> restart() async {
+      await service.close();
+      service = await LogbookService.start(
+        Logbook.open(dir)!,
+        SenderTable.parse(bytesOf(table)),
+        socket,
+        uidOf: (name) => UserId.parse(int.parse(name)),
+        socketUserReader: SocketUserReader(
+          kernel: Kernel.linux,
+          readOption: (_, _) =>
+              Uint8List(12)
+                ..buffer.asByteData().setUint32(4, user, Endian.host),
+          overflowUid: () => 65534,
+        ),
+      );
+    }
+
+    /// A proposal on a fresh trajectory of the loop's.
+    Future<String> propose({String id = '', String m = ''}) async {
+      final assigned = ok(
+        await sendAs(
+          loop,
+          'users-assigned-to-trajectory\n-\n'
+          '{"trajectory":"${id.isEmpty ? trajectory : id}",'
+          '"mission":"${m.isEmpty ? mission : m}",'
+          '"loopUser":"$loop","suit":"5004"}',
+        ),
+      );
+      return ok(await sendAs(loop, 'proposed\n$assigned\nfetch a page'));
+    }
+
+    Future<String> startDispatch() =>
+        sendAs(airlock, 'dispatch-through-logbook-started\n-\nthe new airlock');
+
+    String allow(String on) =>
+        'airlock-decision-on-action\n-\n$on\npool web\n'
+        'valid-until 1764900000000\nallowed';
+    String deny(String on) => 'airlock-decision-on-action\n-\n$on\ndenied';
+    String outcome(String after, String what) =>
+        'outcome-of-proposed-action\n$after\n$what';
+
+    Future<String> closeTrajectory(String id) => sendAs(
+      airlock,
+      'trajectory-closed\n-\n{"event":"${'e0' * 32}","by":"rules",'
+      '"trajectory":"$id","mission":"$mission","reading":{}}',
+    );
+
+    setUp(() async {
+      user = loop;
+      await restart();
+    });
+
+    test('before the marker, decisions and outcomes are plain roots', () async {
+      final p = await propose();
+      ok(await sendAs(airlock, allow(p)));
+      ok(await sendAs(airlock, deny(p)));
+      ok(await sendAs(airlock, 'airlock-decision-on-action\n-\nno parent'));
+      final root = ok(await sendAs(airlock, outcome('-', 'root outcome')));
+      // An unowned chain: any user the table lets send the kind extends it.
+      ok(await sendAs(driver, outcome(root, 'more')));
+    });
+
+    test('a decision attaches to its proposal, once', () async {
+      final p = await propose();
+      ok(await startDispatch());
+      final d = ok(await sendAs(airlock, allow(p)));
+      expect(await sendAs(airlock, deny(p)), 'refused decided-again $p');
+      expect(await sendAs(airlock, allow(p)), 'refused duplicate $d');
+      // A decision on the decision chain is a second decision on p.
+      expect(
+        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$d\n')),
+        'refused decided-again $p',
+      );
+    });
+
+    test('a deny attaches to an entry of any kind', () async {
+      ok(await startDispatch());
+      final p = await propose();
+      final turn = ok(await sendAs(loop, 'turn\n$p\nnot a proposal'));
+      ok(await sendAs(airlock, deny(turn)));
+      expect(
+        await sendAs(airlock, '${deny(turn)} again'),
+        'refused decided-again $turn',
+      );
+    });
+
+    test('a decision is refused what an attached root is', () async {
+      ok(await startDispatch());
+      final unowned = ok(await sendAs(loop, 'turn\n-\nloose'));
+      expect(await sendAs(airlock, allow(unowned)), 'refused parent-unowned');
+      final unknown = 'c0' * 32;
+      expect(await sendAs(airlock, allow(unknown)), 'refused unknown $unknown');
+      for (final bad in [
+        'airlock-decision-on-action\n-\nno parent',
+        'airlock-decision-on-action\n-\n',
+        'airlock-decision-on-action\n-\n$unknown\npool web\nallowed',
+        'airlock-decision-on-action\n-\n$unknown\npool w b\nvalid-until 1\n',
+        'airlock-decision-on-action\n-\n$unknown\npool web\nvalid-until -1\n',
+      ]) {
+        expect(
+          await sendAs(airlock, bad),
+          'refused decision-body',
+          reason: bad,
+        );
+      }
+    });
+
+    test('a decision names no previous outside a decision chain', () async {
+      ok(await startDispatch());
+      final p = await propose();
+      final c = ok(await closeTrajectory('a9' * 32));
+      expect(
+        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$c\n')),
+        'refused decision-not-root',
+      );
+    });
+
+    test('an outcome is never a root after the marker', () async {
+      ok(await startDispatch());
+      expect(
+        await sendAs(airlock, outcome('-', 'root outcome')),
+        'refused outcome-not-root',
+      );
+      expect(
+        await sendAs(driver, outcome('-', 'root outcome')),
+        'refused outcome-not-root',
+      );
+    });
+
+    test('only a user that may send decisions extends a decision', () async {
+      ok(await startDispatch());
+      final p = await propose();
+      final d = ok(await sendAs(airlock, allow(p)));
+      expect(await sendAs(driver, outcome(d, 'ran it')), 'refused not-owner');
+      ok(await sendAs(airlock, outcome(d, 'nothing ran: expired')));
+    });
+
+    test('close refuses an Allow, but not a deny or the airlock\'s '
+        'ending', () async {
+      ok(await startDispatch());
+      final p1 = await propose();
+      final d = ok(await sendAs(airlock, allow(p1)));
+      final p2 = ok(await sendAs(loop, 'proposed\n$p1\nanother'));
+      final p3 = ok(await sendAs(loop, 'proposed\n$p2\na third'));
+      ok(await closeTrajectory(trajectory));
+      expect(
+        await sendAs(airlock, allow(p2)),
+        'refused trajectory-closed $trajectory',
+      );
+      ok(await sendAs(airlock, deny(p3)));
+      ok(await sendAs(airlock, outcome(d, 'nothing ran: closed')));
+    });
+
+    test('a decision is refused while a hole may be one on its '
+        'proposal', () async {
+      ok(await startDispatch());
+      final p = await propose();
+      final lost = ok(await sendAs(loop, 'turn\n-\nlost later'));
+      File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
+          .deleteSync();
+      await restart();
+      expect(await sendAs(airlock, deny(p)), 'refused hole $lost');
+    });
+
+    test('a chain rooted before the marker keeps the old rules', () async {
+      final p = await propose();
+      final old = ok(await sendAs(airlock, allow(p)));
+      ok(await startDispatch());
+      // The old decision is no decision on p: the new airlock decides it.
+      ok(await sendAs(airlock, deny(p)));
+      // And its chain is unowned, as before.
+      ok(await sendAs(driver, outcome(old, 'stopped partway')));
+    });
+
+    test('a restart refuses exactly what the live service did', () async {
+      final p = await propose();
+      ok(await startDispatch());
+      final d = ok(await sendAs(airlock, allow(p)));
+      ok(await closeTrajectory(trajectory));
+      await restart();
+      expect(await sendAs(airlock, deny(p)), 'refused decided-again $p');
+      expect(await sendAs(driver, outcome(d, 'ran it')), 'refused not-owner');
+      expect(
+        await sendAs(airlock, outcome('-', 'root')),
+        'refused outcome-not-root',
+      );
+      ok(await sendAs(airlock, outcome(d, 'nothing ran: closed')));
+    });
+
+    test('a table cannot list a decision as attaching', () {
+      expect(
+        () => SenderTable.parse(
+          bytesOf('attaching: airlock-decision-on-action\n'),
+        ),
+        throwsFormatException,
+      );
+    });
+  });
 }

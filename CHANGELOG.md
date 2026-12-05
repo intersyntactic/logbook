@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.0
+
+- **Dispatch through the logbook, part 1: the decision chain.** After the
+  first `dispatch-through-logbook-started`, an `airlock-decision-on-action`
+  attaches by itself to the entry its body names (is_logbook_format's
+  `DecisionBody`), joins that entry's trajectory, and is its only decision
+  (`refused decided-again <entry>`). An `Allow` is refused after close; a
+  deny isn't. Until a take, only a user the sender table lets send decisions
+  extends a decision's chain, and close never freezes it.
+  `outcome-of-proposed-action` is never a root. A decision is refused
+  `hole <id>` while a hole comes after the entry it decides on. Chains
+  rooted before the marker keep the old rules. New refusals:
+  `decided-again <id>`, `decision-body`, `decision-not-root`,
+  `outcome-not-root`.
+- **Breaking:** `OwnershipKind` gains `dispatchStarted` and
+  `decisionOnAction`, so `bin/ownership_kinds` prints two more kinds and a
+  sender table listing either on an `attaching:` line is refused.
+- Takes, the read allow-list and `not-yet` come in later parts.
+
 ## 0.8.0
 
 - **Breaking: `Logbook.open` opens only a folder that is already there.**
