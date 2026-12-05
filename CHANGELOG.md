@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.7.2
+
+- **Accepted subscriptions are counted**, as refusals are: per user,
+  recorded at counts 1, 2, 4, 8 and so on. A reader that resubscribes in a
+  loop used to add one `read-accepted` entry per attempt. The count is
+  never kept per anything the reader names, so a `*` reader naming new
+  kinds adds no records. A subscription whose record fails is refused and
+  not counted, so none is accepted until its record is in; while storage
+  fails, each such try leaves a hole, as every accepted subscription did
+  before. Refusals are counted whether or not their record is written, as
+  before, so they still write only at 1, 2, 4, 8 while storage fails.
+- **Wire change in `read-accepted`:** its `subscription` field is now
+  `count`, the user's count rather than the run's. A reader of these
+  records that reads `subscription` finds it gone. A `*` reader's
+  `caught-up` names its own subscription's record only when that
+  subscription was one recorded (0.7.0 said it always did).
+- **Wire change on the read socket: `tip` can answer `nochain <entry>`.**
+  An entry the reader may see that is in no chain has no tip: one with no
+  header (which only a `*` reader sees), or one with a kind whose previous
+  entry was not a tip when the service read it back (which any reader of
+  that kind sees). `tip` used to say `refused unknown` for both, and count
+  it as a refusal. An entry the logbook does not hold is still
+  `refused unknown`, to every reader. **Deploy order:** move every reader
+  to an `is_logbook_client` that knows `nochain`, then deploy this
+  service; an older client reports the new answer as a broken read.
+- Every answer line that can carry text from elsewhere (an OS error, a
+  user-reading failure) is kept to one line where the socket writes it, so
+  that text cannot add a line to the protocol. The lines that carry only
+  ids, kinds and lengths (`entry`, `caught-up`, `get`'s first line) are
+  written as they are.
+- A start that fails after binding a socket (its read socket's mode, or a
+  logbook that cannot be read back) releases both listeners first, then
+  removes their files; a file it cannot remove is left for the next start
+  to replace, and the error that stopped the start is the one thrown. One
+  cleanup covers every failure after the first bind.
+- **The code hash changes**: `ee04e2a5f26fc9c9472d83c84a0cded796fff67cc1531a6ee497d3688f529c8d`.
+
 ## 0.7.1
 
 - **A `one-user: <user>` line in the sender table**, for a box one person

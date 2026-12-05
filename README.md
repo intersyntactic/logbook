@@ -345,8 +345,9 @@ it. A reader sends one line:
   parent is on one. So a reader learns which trajectory an entry is on
   without walking `previous` links, and needs only the kinds it uses. An
   entry that names its trajectory only in its contents (an outcome, an
-  admission) has `-`. The subscription is answered `failed <why>` instead,
-  and closed, when the service cannot record it (below). It ends with
+  admission) has `-`. When the subscription is one the service records
+  (below) and the record cannot be written, it is answered `failed <why>`
+  instead, and closed. It ends with
   `failed unreadable <entry> missing` or `corrupt` when an entry it is owed
   lost its bytes since the service read them, and `failed <why>` when they
   could not be read: never with that entry skipped. (An entry whose bytes
@@ -356,7 +357,9 @@ it. A reader sends one line:
   above.)
 - `tip <entry>`: answered `tip <id>`, the last entry on that entry's chain
   the reader may see (below), which for a reader that sees the whole chain
-  is its tip.
+  is its tip. An entry the reader may see that is in no chain (one written
+  without a header, or one that could not join the chain its header names)
+  has no tip: it is answered `nochain <entry>`, which is not a refusal.
 - `get <entry>`: that entry, as `subscribe` sends it, with one more word
   after the trajectory: the 96 bytes that record it, in hex, whose bytes 64–95
   are `<entry>`, for a reader that also checks the logbook's chain. They
@@ -381,7 +384,8 @@ sender's, and a user the kernel cannot name is refused
 line in the sender table gives it the entry's kind. Any kind the logbook
 holds can be given, `started` among them; `*` alone gives every kind, and
 lets `get` and `tip` reach entries with no header or whose bytes are lost,
-which `subscribe` never sends:
+which `subscribe` never sends (`tip` of an entry with no header says
+`nochain`):
 
     reads: airlock event-admitted-to-mission users-assigned-to-trajectory
     reads: backup *
@@ -408,9 +412,22 @@ that reader may see.
 The service writes two kinds of its own, which no sender table may name.
 Each is a root, its body a JSON object naming the run's `started` entry:
 
-- `read-accepted`, one per accepted subscription: `subscription` (the
-  how-manyth since the service started), `user`, `kinds` (`*` or a list)
-  and `from` (`start` or an entry).
+- `read-accepted`, an accepted subscription: `user`, `kinds` (`*` or a
+  list), `from` (`start` or an entry), and `count`. Subscriptions are
+  counted per user since the service started, and recorded when the count
+  reaches 1, 2, 4, 8 and so on, so a reader that resubscribes in a loop
+  adds a few entries, not one per attempt. A subscription at any other
+  count is accepted without a record; the record names the kinds and start
+  of the subscription it records, not of those between. The count is kept
+  per user alone, never per anything the reader names: a reader granted
+  `*` may name any kind, and a count per kinds asked would let it add a
+  record each time it named a new one. A subscription whose record cannot
+  be written is refused and not counted, so the next one tries the same
+  record again: none is accepted until its record is in. The cost, while
+  storage fails: each try leaves its entry line with no object (a hole),
+  one per try, as before 0.7.2. A refusal is counted whether or not its
+  record is written, since it grants nothing, so refusals still try to
+  write only at counts 1, 2, 4, 8 while storage fails.
 - `read-refused`, a refusal: `user` (null when the kernel named none),
   `refused` (`user-unknown`, `not-a-request`, `not-granted` with its
   `kind`, or `unknown`), and `count`. Refusals are counted per user and

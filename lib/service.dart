@@ -427,39 +427,37 @@ final class LogbookService {
       uidOf,
       reader,
     );
-    if (readSocket != null) {
-      // Closes what this start bound, and only that: a read socket another
-      // service listens on is left alone.
-      Future<void> unbind(ServerSocket? readServer) async {
-        await service._server.close();
-        if (socket.existsSync()) socket.deleteSync();
-        if (readServer == null) return;
-        await readServer.close();
-        if (readSocket.existsSync()) readSocket.deleteSync();
+    // Everything after the first bind fails into one place, which closes
+    // what this start bound and only that: a read socket another service
+    // listens on is never bound here, so it is left alone. Nothing listens
+    // yet, so unbinding answers no one.
+    ServerSocket? readServer;
+    try {
+      if (readSocket != null) {
+        final bound = readServer = await _bind(readSocket);
+        if (othersMayConnect(readSocket)) {
+          throw StateError(
+            'users outside its group may connect to ${readSocket.path}',
+          );
+        }
+        service
+          .._readServer = bound
+          .._readSocket = readSocket
+          .._reads = ReadSocket(_Readers(service), reader);
       }
-
-      final ServerSocket readServer;
-      try {
-        readServer = await _bind(readSocket);
-      } on Object {
-        await unbind(null);
-        rethrow;
-      }
-      if (othersMayConnect(readSocket)) {
-        await unbind(readServer);
-        throw StateError(
-          'users outside its group may connect to ${readSocket.path}',
-        );
-      }
-      service
-        .._readServer = readServer
-        .._readSocket = readSocket
-        .._reads = ReadSocket(_Readers(service), reader);
+      service._load();
+      service._healStarted();
+      service._append(Kind.started, service._lastStarted, senders.bytes);
+      service._recordMissingUids();
+    } on Object {
+      // Both listeners are released before any file is touched, so a file
+      // that cannot be removed leaves no socket bound.
+      await service._server.close();
+      await readServer?.close();
+      _removeLeftSocket(socket);
+      if (readServer != null) _removeLeftSocket(readSocket!);
+      rethrow;
     }
-    service._load();
-    service._healStarted();
-    service._append(Kind.started, service._lastStarted, senders.bytes);
-    service._recordMissingUids();
     // Readers are answered only once this run's `started` exists, which
     // every read record names.
     if ((service._readServer, service._reads) case (
@@ -474,6 +472,17 @@ final class LogbookService {
 
   /// `ECONNREFUSED` on this system: a socket file nothing listens on.
   static final _connectionRefused = Platform.isMacOS ? 61 : 111;
+
+  /// Removes [socket], whose listener this start has closed. One that cannot
+  /// be removed is left: nothing listens on it, so the next start replaces
+  /// it, and the error that stopped this start is the one its caller sees.
+  static void _removeLeftSocket(File socket) {
+    try {
+      if (socket.existsSync()) socket.deleteSync();
+    } on FileSystemException {
+      return;
+    }
+  }
 
   static Future<ServerSocket> _bind(File socket) async {
     final address = InternetAddress(
@@ -891,7 +900,7 @@ final class LogbookService {
       final answer = tooLarge
           ? 'refused too-large'
           : _answer(reading, request.takeBytes());
-      socket.add(utf8.encode('$answer\n'));
+      socket.add(utf8.encode('${OneLine.of(answer)}\n'));
       await socket.close();
     } on SocketException {
       socket.destroy();
@@ -1052,17 +1061,20 @@ final class _ReaderView implements LogAsReaderSeesIt {
   /// nothing it is told. A hole is in no order, so the chain of a hole alone
   /// has [entry] as its last visible entry.
   @override
-  ObjectId? tip(ObjectId entry) {
+  TipAnswer tip(ObjectId entry) {
+    if (!_service._entries.containsKey(entry) || !_visible(entry)) {
+      return const TipNotHeld();
+    }
     final start = _service._chainOf[entry];
-    if (start == null || !_visible(entry)) return null;
+    if (start == null) return const InNoChain();
     final tip = _service._tipOf[start]!;
-    if (_visible(tip)) return tip;
+    if (_visible(tip)) return TipFound(tip);
     final order = _service._order;
     for (var at = order.length - 1; at >= 0; at--) {
       final e = order[at].entry;
-      if (_service._chainOf[e] == start && _visible(e)) return e;
+      if (_service._chainOf[e] == start && _visible(e)) return TipFound(e);
     }
-    return entry;
+    return TipFound(entry);
   }
 
   @override
