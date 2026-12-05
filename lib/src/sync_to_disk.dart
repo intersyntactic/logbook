@@ -9,6 +9,9 @@ import 'dart:io';
 /// cannot do F_FULLFSYNC fails, rather than being written out less than
 /// this promises. Throws a [FileSystemException] when [entity] cannot be
 /// opened or written out, and an [UnsupportedError] on any other system.
+/// Whether it failed is always right; the errno it names is read in a call
+/// of its own after the one that failed, which the Dart VM may run code
+/// between, so it can name the wrong cause.
 void syncToDisk(FileSystemEntity entity) => _Libc.here.syncToDisk(entity);
 
 /// The few C library calls a sync takes, looked up in this process.

@@ -249,24 +249,35 @@ final class Logbook {
   }
 
   /// Makes [dir], `objects/` and its 256 folders, and writes out to disk
-  /// every folder that names one of them, whether this open made it or an
-  /// earlier process did, so an [add] files into folders already on disk
-  /// and never makes one.
+  /// the folders that name them: `objects/` and [dir] on every open, whether
+  /// this open made what is in them or an earlier process did, so an [add]
+  /// files into folders already on disk and never makes one; and the parent
+  /// of each folder this open made. The parent of a [dir] that was already
+  /// there is not opened: it belongs to whoever set up the box, and may be
+  /// one the logbook's user can enter but not read.
   static void _makeFolders(
     Directory dir,
     void Function(FileSystemEntity entity) syncToDisk,
   ) {
-    final made = <Directory>[];
+    // Each missing folder is made, then its parent written out; one whose
+    // parent cannot be written out is removed again, so a retry makes it,
+    // and writes it out, once more.
+    final missing = <Directory>[];
     for (
       var d = dir;
       !d.existsSync() && d.parent.path != d.path;
       d = d.parent
     ) {
-      made.add(d);
+      missing.add(d);
     }
-    dir.createSync(recursive: true);
-    for (final d in made.reversed) {
-      syncToDisk(d.parent);
+    for (final d in missing.reversed) {
+      d.createSync();
+      try {
+        syncToDisk(d.parent);
+      } on Object {
+        d.deleteSync();
+        rethrow;
+      }
     }
     final objects = Directory('${dir.path}/objects')..createSync();
     for (var i = 0; i < 256; i++) {
@@ -275,7 +286,6 @@ final class Logbook {
     }
     syncToDisk(objects);
     syncToDisk(dir);
-    syncToDisk(dir.parent);
   }
 
   /// Deletes the claims of processes that ended without closing: a claim
@@ -352,10 +362,12 @@ final class Logbook {
   /// by a crash or a power cut leaves at most bytes no entry names, which
   /// nothing reads, never an entry naming an object that is not here.
   ///
-  /// Throws the [FileSystemException] that stopped it. One thrown before the
-  /// entry is written (keeping the bytes, or writing out a folder) adds
-  /// nothing, so adding again records the bytes once. One thrown while the
-  /// entry is written or written out may leave it in: [check] tells.
+  /// Throws the [FileSystemException] that stopped it, having added nothing:
+  /// an entry written but not written out to disk is taken back off before
+  /// the exception leaves, so adding again records the bytes once. Only a
+  /// process killed between writing an entry and taking it back, or a
+  /// failure to take it back, leaves one in that this add did not answer
+  /// for; [check] shows it.
   ObjectId add(Uint8List bytes) => _add(bytes).object;
 
   /// Adds as [add] does, and returns the hash of the entry it wrote, which a
@@ -403,7 +415,11 @@ final class Logbook {
     final file = _object(id);
     if (!file.existsSync() || ObjectId.of(file.readAsBytesSync()) != id) {
       final tmp = File('${file.path}.$pid.tmp');
+      // Flushed through the handle that wrote it, which is where a write
+      // error is reported, then written out in full: on macOS a flush stops
+      // at the drive's cache.
       tmp.writeAsBytesSync(bytes, flush: true);
+      _syncToDisk(tmp);
       tmp.renameSync(file.path);
     }
     _syncToDisk(file.parent);
@@ -432,11 +448,21 @@ final class Logbook {
         // whichever add created the file: a failure there adds nothing.
         if (previous == EntryHash.origin) _syncToDisk(dir);
         final entry = LogbookEntry(previous, codeHash, object).encode();
-        f.setPositionSync(f.lengthSync());
-        f.writeFromSync(entry);
-        // Written out to disk before the add returns; on macOS a plain flush
-        // would stop at the drive's cache.
-        _syncToDisk(File('${dir.path}/entries'));
+        final length = f.lengthSync();
+        f.setPositionSync(length);
+        try {
+          f.writeFromSync(entry);
+          // Flushed through the handle that wrote it, where a write error is
+          // reported, then written out in full before the add returns: on
+          // macOS a flush stops at the drive's cache.
+          f.flushSync();
+          _syncToDisk(File('${dir.path}/entries'));
+        } on Object {
+          // An entry not on disk is taken back off, so a failed add adds
+          // nothing anyone could read, and acknowledge, as in.
+          f.truncateSync(length);
+          rethrow;
+        }
         return EntryHash.of(entry);
       } finally {
         f.closeSync();

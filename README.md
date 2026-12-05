@@ -186,20 +186,25 @@ killed, and a power cut. Opening the logbook makes `objects/` and all 256
 of its `objects/<2>/` folders and writes them, and the folders naming them,
 out to disk, every time, so folders an earlier process made and never
 wrote out are written out too. Each `add` then writes its bytes to a
-temporary file and flushes it, renames it into its folder, and writes that
-folder out to disk, before it adds the entry; it writes the entry out to
-disk before it answers. Writing out goes through the C library: `fsync` on
+temporary file, flushes it and writes it out to disk, renames it into its
+folder, and writes that folder out, before it adds the entry; it flushes
+the entry and writes it out before it answers. An entry that cannot be
+written out is taken back off before the add fails, so nothing it failed
+to write out can be read, or acknowledged, as in. Writing out goes through the C library: `fsync` on
 Linux, `F_FULLFSYNC` on macOS, where `fsync` stops at the drive's cache (a
 macOS file system that cannot do it fails rather than doing less). An add
 that is cut off partway leaves at most bytes no entry names, which nothing
-reads, never an entry whose bytes are missing. An add that fails before
-writing its entry adds nothing; one that fails while writing or writing out
-the entry may have added it, which `check()` tells.
+reads, never an entry whose bytes are missing. A failed add adds nothing;
+only a process killed between writing an entry and taking it back leaves
+one in, which `check()` shows.
 
 The order is reasoned, not yet proven by pulling the plug; how to prove it
 is in [issue 13](https://github.com/intersyntactic/logbook/issues/13). The
-cost is two writes out per `add` (the object's folder and the entry): about
-6 ms on macOS, where each flushes the drive's cache.
+cost is three writes out per `add` (the bytes, their folder and the entry):
+on macOS, where each flushes the drive's cache, about 9 ms. The errno a
+failed write-out reports is read in an FFI call of its own after the one
+that failed, so it can name the wrong cause; that it failed is always
+right.
 
 The service treats an entry whose bytes are missing (a hole) as an entry that
 went in but whose chain it can't know. A logbook written before 0.7.3 can hold

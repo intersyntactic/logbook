@@ -3,31 +3,37 @@
 ## 0.7.3
 
 - **`add` keeps the bytes before it adds their entry, and writes both out
-  to disk**: the object's file is flushed and renamed into its folder, the
-  folder is written out, then the entry is added and written out before
-  `add` returns. An add cut off by a crash or a power cut leaves at most
+  to disk**: the object's file is flushed and written out, renamed into its
+  folder, the folder is written out, then the entry is added, flushed and
+  written out before `add` returns. Each file is flushed through the handle
+  that wrote it, where Linux reports a write error. An add cut off by a crash or a power cut leaves at most
   bytes no entry names, which nothing reads, never an entry whose bytes are
   missing. Before, the entry went in first, so a failed add or a power cut
   could leave a hole.
 - **Opening makes every folder an add files into**: `objects/` and all 256
-  `objects/<2>/` folders, written out to disk with the folders naming them
-  on every open, so a folder an earlier process made and never wrote out is
-  written out too, and no add ever makes a folder.
+  `objects/<2>/` folders, with `objects/` and the logbook's folder written
+  out on every open, so a folder an earlier process made and never wrote
+  out is written out too, and no add ever makes a folder. A folder the open
+  has to make is made one at a time with its parent written out, and
+  removed again if that fails, so a retry writes it out. The parent of a
+  logbook folder that was already there is never opened: it may be one the
+  logbook's user can enter but not read.
 - Writing out goes through the C library (`dart:ffi`, no new package):
   `fsync` on Linux, `F_FULLFSYNC` on macOS, where `fsync` stops at the
   drive's cache. A macOS file system that cannot do `F_FULLFSYNC` fails
   rather than doing less. `Logbook.open` takes `syncToDisk`, which does this
   by default. Other systems throw `UnsupportedError` when a logbook opens.
-- **A failed `add` throws the `FileSystemException` that stopped it.** One
-  thrown before the entry is written adds nothing, so adding again records
-  the bytes once; one thrown while the entry is written or written out may
-  have left it in, which `check()` tells. `ObjectNotKept` is no longer
-  thrown and is deprecated.
+- **A failed `add` throws the `FileSystemException` that stopped it, and
+  adds nothing**: an entry written but not written out is taken back off
+  first, so adding again records the bytes once, and the service never
+  acknowledges, as a duplicate, an entry that is not on disk. Only a process
+  killed between writing an entry and taking it back leaves one in.
+  `ObjectNotKept` is no longer thrown and is deprecated.
 - In the service, a read record that cannot be kept now adds nothing, so
   failing storage no longer grows the logbook with holes.
-- Cost: two writes out per add, about 6 ms on macOS. Not yet proven by
+- Cost: three writes out per add, about 9 ms on macOS. Not yet proven by
   pulling the plug: see issue 13.
-- **The code hash changes**: `cb325c683e2257cf9d81f521703716a4fa9760ead8b59bc1caca4e0b32c30412`.
+- **The code hash changes**: `041f65a175a618be78861967612dea4efe056f9a85e1518c0efbe0501172a427`.
 
 ## 0.7.2
 

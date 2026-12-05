@@ -512,17 +512,13 @@ void main() {
           into.parent.path,
           '${into.path}/objects',
           into.path,
-          into.parent.path,
         ]);
         synced.clear();
         // Already there: written out again, in case an earlier process made
         // them and was cut off before writing them out.
         Logbook.open(into, syncToDisk: recordingInto(into))!.close();
-        expect(synced.map((s) => s.path), [
-          '${into.path}/objects',
-          into.path,
-          into.parent.path,
-        ]);
+        // Its parent is not opened again: it may not be readable.
+        expect(synced.map((s) => s.path), ['${into.path}/objects', into.path]);
       });
 
       test('on adding, the object\'s folder before the entry, and the entry '
@@ -533,6 +529,7 @@ void main() {
         final a = bytesOf('a');
         add(writing, a);
         expect(synced, [
+          (path: '${adding.path}.$pid.tmp', kept: false, entries: 0),
           (path: prefixOf(a), kept: true, entries: 0),
           // Before the first entry, the folder naming `entries`.
           (path: into.path, kept: true, entries: 0),
@@ -563,7 +560,7 @@ void main() {
         entriesOf(into).createSync();
         synced.clear();
         add(writing, bytesOf('c'));
-        expect(synced[1], (path: into.path, kept: true, entries: 0));
+        expect(synced[2], (path: into.path, kept: true, entries: 0));
       });
 
       test('a sync that fails before the entry is written adds nothing', () {
@@ -599,6 +596,67 @@ void main() {
           );
         }
       });
+    });
+
+    test('an entry that cannot be written out is taken back off', () {
+      final d = Directory('${dir.path}-taken-back');
+      addTearDown(() => d.deleteSync(recursive: true));
+      var failEntries = false;
+      final writing = Logbook.open(
+        d,
+        syncToDisk: (entity) {
+          if (failEntries && entity.path.endsWith('/entries')) {
+            throw FileSystemException('cannot write out', entity.path);
+          }
+        },
+      )!;
+      addTearDown(writing.close);
+      writing.add(bytesOf('first'));
+      final before = File('${d.path}/entries').lengthSync();
+      failEntries = true;
+      expect(
+        () => writing.add(bytesOf('second')),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(File('${d.path}/entries').lengthSync(), before);
+      failEntries = false;
+      writing.add(bytesOf('second'));
+      expect((writing.check() as Intact).count, 2);
+    });
+
+    test('a folder made on opening whose parent cannot be written out is '
+        'removed, so the next open makes it and writes it out again', () {
+      final top = Directory('${dir.path}-top')..createSync();
+      addTearDown(() => top.deleteSync(recursive: true));
+      final nested = Directory('${top.path}/a/b/log');
+      expect(
+        () => Logbook.open(
+          nested,
+          syncToDisk: (entity) => entity.path == top.path
+              ? throw FileSystemException('cannot write out', entity.path)
+              : null,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(Directory('${top.path}/a').existsSync(), isFalse);
+      final synced = <String>[];
+      Logbook.open(nested, syncToDisk: (e) => synced.add(e.path))!.close();
+      expect(synced.take(3), [top.path, '${top.path}/a', '${top.path}/a/b']);
+    });
+
+    test('opens a logbook whose parent its user may enter but not read', () {
+      final outer = Directory('${dir.path}-outer')..createSync();
+      addTearDown(() {
+        Process.runSync('chmod', ['700', outer.path]);
+        outer.deleteSync(recursive: true);
+      });
+      final inner = Directory('${outer.path}/logbook');
+      Logbook.open(inner)!.close();
+      Process.runSync('chmod', ['300', outer.path]);
+      final reopened = Logbook.open(inner)!;
+      addTearDown(reopened.close);
+      reopened.add(bytesOf('still writes'));
+      expect((reopened.check() as Intact).count, 1);
     });
 
     test('writes a real file and folder out to disk, and names the error for '
