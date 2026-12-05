@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.1
+
+- Moves is_logbook_format to `^0.2.3`, so a deployment can resolve the
+  service and is_logbook_client 0.9.0 to one version of it. Nothing the
+  service does changes: 0.2.3 only adds kinds and types (`entry.dart` is
+  unchanged, `Kind.parse` and `Kind.read` are unchanged), and every answer
+  the write socket sends parses with 0.2.3's `WriteAnswer` into its own case.
+- **The code hash changes**, since it covers is_logbook_format's `lib/`:
+  `ffb54c338b4253567f0082029231a979368aa9fd3352210773b3d52de70ae65e`.
+
 ## 0.8.0
 
 - **Breaking: `Logbook.open` opens only a folder that is already there.**
