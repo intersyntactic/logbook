@@ -43,19 +43,15 @@
 /// table lets send its kind. Who owns what is read back from the logbook on
 /// every start, so a restart refuses exactly what the live service did.
 ///
-/// Once a [Kind.dispatchThroughLogbookStarted] is in the logbook, every chain
-/// rooted after it is held to dispatch's rules. A [Kind.airlockDecisionOnAction]
-/// is a root that attaches, by itself, to the entry its body names: it joins
-/// that entry's trajectory, and is its only decision (a second is refused
-/// `decided-again <id>`). A deny may attach after the trajectory closes; an
-/// `Allow` may not. Until a take, only a user the sender table lets send
-/// decisions extends a decision's chain, and closing never freezes it. A
-/// [Kind.outcomeOfProposedAction] is never a root. A chain rooted before the
-/// marker keeps the old rules for every kind but a decision: any decision
-/// sent after the marker is held to these, so none can extend an old chain.
-/// Until a marker is read, any hole may be it, so while there is one no
-/// decision or outcome is judged by the old rules: each is refused
-/// `hole <id>` unless it extends a decision chain already known.
+/// The airlock dispatches through the logbook. A
+/// [Kind.airlockDecisionOnAction] is a root that attaches, by itself, to the
+/// entry its body names: it joins that entry's trajectory, and is its only
+/// decision (a second is refused `decided-again <id>`). A deny may attach
+/// after the trajectory closes; an `Allow` may not. Until a take, only a user
+/// the sender table lets send decisions extends a decision's chain, and
+/// closing never freezes it. A [Kind.outcomeOfProposedAction] is never a
+/// root. These hold from a logbook's first entry: a deployment that moves to
+/// them starts a fresh logbook rather than carrying older chains across.
 ///
 /// An entry whose bytes are missing or corrupt is a hole: the logbook
 /// recorded it, but not what it said, so not which chain it extended. A
@@ -92,12 +88,8 @@ enum OwnershipKind {
   missionEnded,
   trajectoryClosed,
 
-  /// The first one starts dispatch through the logbook: every chain rooted
-  /// after it is held to the rules for decisions and outcomes.
-  dispatchStarted,
-
-  /// After [dispatchStarted], a decision attaches to the entry its body
-  /// names, one per entry, and its chain is the airlock's to extend.
+  /// A decision attaches to the entry its body names, one per entry, and its
+  /// chain is the airlock's to extend.
   decisionOnAction;
 
   static final _usersAssignedUids = Kind.parse('users-assigned-uids')!;
@@ -107,7 +99,6 @@ enum OwnershipKind {
     usersAssignedUids => _usersAssignedUids,
     missionEnded => Kind.missionEnded,
     trajectoryClosed => Kind.trajectoryClosed,
-    dispatchStarted => Kind.dispatchThroughLogbookStarted,
     decisionOnAction => Kind.airlockDecisionOnAction,
   };
 
@@ -404,7 +395,7 @@ final class LogbookService {
   final _trajectories = <_TrajectoryId, _Trajectory>{};
 
   /// Each chain the trajectory that owns it, by the chain's start: its
-  /// `users-assigned-to-trajectory` root, or an attached root.
+  /// `users-assigned-to-trajectory` root, an attached root, or a decision.
   final _trajectoryOf = <ObjectId, _Trajectory>{};
 
   /// The missions a `mission-ended` closed.
@@ -416,17 +407,7 @@ final class LogbookService {
   /// The kinds that attach, as the last `started` entry's table says.
   var _attaching = <Kind>{};
 
-  /// Whether a `dispatch-through-logbook-started` has been read. A root is
-  /// held to dispatch's rules when it is added, or read back, after one.
-  var _dispatching = false;
-
-  /// The first hole, while no marker has been read: its bytes may be the
-  /// marker's, so nothing is judged by the rules from before dispatch on
-  /// the strength of a marker not being there. Null once a marker is read,
-  /// or while nothing is lost.
-  ObjectId? get _markerMayBeLost => _dispatching ? null : _holes.firstOrNull;
-
-  /// Each proposal's decision, for proposals decided after dispatch started.
+  /// Each decided entry's decision.
   final _decisionOn = <ObjectId, ObjectId>{};
 
   /// Each decision chain's proposal, by the chain's start: the decision.
@@ -583,7 +564,6 @@ final class LogbookService {
     _endedMissions.clear();
     _closedTrajectories.clear();
     _attaching = {};
-    _dispatching = false;
     _decisionOn.clear();
     _proposalOf.clear();
     _uids.clear();
@@ -735,8 +715,10 @@ final class LogbookService {
 
   /// What [entry], just linked, does to who owns which chain: a
   /// `users-assigned-to-trajectory` root hands its chain to a trajectory, an
-  /// attached root joins its parent's trajectory, a `mission-ended` closes a
-  /// mission, and a `started` sets the kinds that attach. The same for an
+  /// attached root or a decision joins its parent's trajectory (a decision
+  /// is registered by its own body even when that trajectory is not read), a
+  /// `mission-ended` closes a mission, and a `started` sets the kinds that
+  /// attach. The same for an
   /// entry added now and one read back, so a restart refuses what the live
   /// service did. Whatever it cannot read was refused when it was sent, and
   /// owns nothing.
@@ -748,15 +730,9 @@ final class LogbookService {
     if (kind == Kind.started) {
       _attaching = SenderTable.attachingIn(body);
       _lastStarted = entry;
-    } else if (ownership == OwnershipKind.dispatchStarted) {
-      _dispatching = true;
     } else if (header.previous != null) {
       return;
     } else if (ownership == OwnershipKind.decisionOnAction) {
-      // Only a decision rooted after dispatch started attaches; one before it
-      // is a plain root, read by its own body as it always was. After a
-      // hole, with no marker read, the hole may be the marker.
-      if (!_dispatching && _holes.isEmpty) return;
       // Registered from its own body, so losing the bytes of the entry it
       // decides on, or of that entry's trajectory, never unregisters it.
       if (DecisionBody.parse(body) case DecisionBody(:final proposal)) {
@@ -813,7 +789,6 @@ final class LogbookService {
         return true;
       case OwnershipKind.usersAssignedToTrajectory ||
           OwnershipKind.usersAssignedUids ||
-          OwnershipKind.dispatchStarted ||
           OwnershipKind.decisionOnAction ||
           null:
         return false;
@@ -847,7 +822,7 @@ final class LogbookService {
     return null;
   }
 
-  /// Why [decision], a root sent after dispatch started, may not attach to
+  /// Why [decision], a root, may not attach to
   /// the entry it names; null when it may. It joins that entry's trajectory,
   /// and is the entry's only decision. A deny may attach to an entry of any
   /// kind and after close, since it dispatches nothing. An `Allow` is refused
@@ -904,26 +879,11 @@ final class LogbookService {
       // No sender may send a `users-assigned-uids`: the table refuses it.
       OwnershipKind.usersAssignedToTrajectory ||
       OwnershipKind.usersAssignedUids ||
-      OwnershipKind.dispatchStarted ||
       OwnershipKind.decisionOnAction ||
       null => null,
     };
     if (unreadableBody != null) return unreadableBody;
-    final decisionKind = ownership == OwnershipKind.decisionOnAction;
-    final previousStart = switch (header.previous) {
-      final previous? => _chainOf[previous],
-      null => null,
-    };
-    // A decision or an outcome is judged by dispatch's rules or by the old
-    // ones, and which depends on the marker; while it may be lost, only a
-    // decision chain already known is judged at all.
-    if (_markerMayBeLost case final hole?
-        when (decisionKind || kind == Kind.outcomeOfProposedAction) &&
-            !_proposalOf.containsKey(previousStart)) {
-      return 'hole ${hole.hex}';
-    }
-    final assigns = ownership == OwnershipKind.usersAssignedToTrajectory;
-    final decides = _dispatching && decisionKind;
+    final decides = ownership == OwnershipKind.decisionOnAction;
     final DecisionBody? decision;
     if (decides) {
       decision = DecisionBody.parse(body);
@@ -931,21 +891,21 @@ final class LogbookService {
     } else {
       decision = null;
     }
-    if (header.previous != null) {
+    final assigns = ownership == OwnershipKind.usersAssignedToTrajectory;
+    if (header.previous case final previous?) {
       if (assigns) return 'users-assigned-not-root';
-      if (_proposalOf[previousStart] case final proposal?) {
-        return _extendDecision(user, decisionKind, proposal);
+      final start = _chainOf[previous];
+      if (_proposalOf[start] case final proposal?) {
+        return _extendDecision(user, decides, proposal);
       }
       if (decides) return 'decision-not-root';
-      return owned(_trajectoryOf[previousStart]);
+      return owned(_trajectoryOf[start]);
     }
     if (assigns) {
       return _refuseUsersAssigned(body);
     }
     if (decision != null) return _refuseDecision(decision);
-    if (_dispatching && kind == Kind.outcomeOfProposedAction) {
-      return 'outcome-not-root';
-    }
+    if (kind == Kind.outcomeOfProposedAction) return 'outcome-not-root';
     if (!_attaching.contains(kind)) return null;
     final parent = _parentIn(body);
     if (parent == null) return 'no-parent';

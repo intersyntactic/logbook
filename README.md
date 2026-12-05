@@ -326,12 +326,9 @@ is that trajectory's loop user, and it closes with the trajectory's mission:
 
 ### Dispatch through the logbook
 
-The airlock's decisions and their outcomes follow stricter rules once the
-airlock writes `dispatch-through-logbook-started`. They hold for every chain
-rooted after the first one. A chain rooted before it keeps the rules above
-for every kind but a decision: any decision sent after the marker follows
-these rules, so none can extend an old chain and slip past one decision per
-entry.
+The airlock's decisions and their outcomes follow stricter rules, which
+hold from a logbook's first entry. A deployment moving to these rules
+starts a fresh logbook: none of an older logbook's chains carry across.
 
 - `airlock-decision-on-action` is a root that attaches by itself, with no
   `attaching:` line (a table that lists it there is refused). Its first body
@@ -342,8 +339,8 @@ entry.
   so is a decision on an entry of a decision chain, or one that names a
   decision chain as previous (both answer with that chain's proposal). A
   decision is known by its own body, so it stays one when the bytes of the
-  entry it decides on are lost. Resending the
-  same bytes is still `refused duplicate <id>`. A decision naming any other
+  entry it decides on are lost. Resending the same bytes is still
+  `refused duplicate <id>`. A decision naming any other
   previous is `refused decision-not-root`, and one whose body doesn't read
   is `refused decision-body`.
 - An `Allow` is refused once its trajectory is closed or its mission ended;
@@ -356,11 +353,6 @@ entry.
   decides on, since the hole may be a decision on it whose bytes were lost,
   and while the chain of that entry starts at a hole, since whose trajectory
   it is waits on those bytes (the same goes for any attached root).
-- Until a marker has been read, any hole may be the marker. So while the
-  logbook holds a hole and no marker has been read, a decision or an
-  outcome is refused `hole <first hole>`, unless it extends a decision
-  chain already known. A decision read back after a hole is known as one
-  even then. Sending the hole's bytes again (or a marker) lifts it.
 
 Who owns what is read back from the logbook on every start, so a restart
 refuses exactly what the service refused before it. Each attached chain is
@@ -406,11 +398,12 @@ it. A reader sends one line:
   from where it stopped once it reads again.
   `<trajectory>` is the trajectory that owns the entry's chain, or `-` for
   none. A chain is a trajectory's when it starts at that trajectory's
-  `users-assigned-to-trajectory`, or at a root of an attaching kind whose
-  parent is on one. So a reader learns which trajectory an entry is on
-  without walking `previous` links, and needs only the kinds it uses. An
-  entry that names its trajectory only in its contents (an outcome, an
-  admission) has `-`. When the subscription is one the service records
+  `users-assigned-to-trajectory`, at a root of an attaching kind whose
+  parent is on one, or at an `airlock-decision-on-action` on an entry of
+  one. So a reader learns which trajectory an entry is on without walking
+  `previous` links, and needs only the kinds it uses: a decision and the
+  outcome after it carry the proposal's trajectory. An entry that names its
+  trajectory only in its contents (an admission) has `-`. When the subscription is one the service records
   (below) and the record cannot be written, it is answered `failed <why>`
   instead, and closed. It ends with
   `failed unreadable <entry> missing` or `corrupt` when an entry it is owed

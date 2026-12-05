@@ -2445,7 +2445,7 @@ void main() {
     const loop = 5001, airlock = 5002, driver = 5003;
     const table =
         '$loop users-assigned-to-trajectory proposed turn\n'
-        '$airlock dispatch-through-logbook-started airlock-decision-on-action '
+        '$airlock airlock-decision-on-action '
         'outcome-of-proposed-action mission-ended trajectory-closed\n'
         '$driver outcome-of-proposed-action\n';
     final trajectory = 'a1' * 32, mission = 'b1' * 32;
@@ -2494,9 +2494,6 @@ void main() {
       return ok(await sendAs(loop, 'proposed\n$assigned\nfetch a page'));
     }
 
-    Future<String> startDispatch() =>
-        sendAs(airlock, 'dispatch-through-logbook-started\n-\nthe new airlock');
-
     String allow(String on) =>
         'airlock-decision-on-action\n-\n$on\npool web\n'
         'valid-until 1764900000000\nallowed';
@@ -2515,19 +2512,8 @@ void main() {
       await restart();
     });
 
-    test('before the marker, decisions and outcomes are plain roots', () async {
-      final p = await propose();
-      ok(await sendAs(airlock, allow(p)));
-      ok(await sendAs(airlock, deny(p)));
-      ok(await sendAs(airlock, 'airlock-decision-on-action\n-\nno parent'));
-      final root = ok(await sendAs(airlock, outcome('-', 'root outcome')));
-      // An unowned chain: any user the table lets send the kind extends it.
-      ok(await sendAs(driver, outcome(root, 'more')));
-    });
-
     test('a decision attaches to its proposal, once', () async {
       final p = await propose();
-      ok(await startDispatch());
       final d = ok(await sendAs(airlock, allow(p)));
       expect(await sendAs(airlock, deny(p)), 'refused decided-again $p');
       expect(await sendAs(airlock, allow(p)), 'refused duplicate $d');
@@ -2540,7 +2526,6 @@ void main() {
 
     test('a decision on an entry of a decision chain is a second decision on '
         'its proposal', () async {
-      ok(await startDispatch());
       final p = await propose();
       final d = ok(await sendAs(airlock, allow(p)));
       expect(await sendAs(airlock, deny(d)), 'refused decided-again $p');
@@ -2550,7 +2535,6 @@ void main() {
 
     test('a decision stays registered when the bytes of its trajectory are '
         'lost', () async {
-      ok(await startDispatch());
       final assigned = ok(
         await sendAs(
           loop,
@@ -2583,42 +2567,17 @@ void main() {
         File('${dir.path}/objects/${id.substring(0, 2)}/${id.substring(2)}')
             .deleteSync();
 
-    test('a lost marker leaves no decision or outcome judged by the old '
-        'rules', () async {
-      final marker = ok(await startDispatch());
+    test('a lost decision still holds its proposal and its chain', () async {
       final p = await propose();
       final d = ok(await sendAs(airlock, allow(p)));
-      lose(marker);
+      lose(d);
       await restart();
-      // The decision read back after the hole is still one: its chain is
-      // the airlock's, and a second decision is refused, by the alarm.
-      expect(await sendAs(driver, outcome(d, 'ran it')), 'refused not-owner');
-      expect(await sendAs(airlock, '${deny(p)} again'), 'refused hole $marker');
-      expect(await sendAs(airlock, deny(d)), 'refused hole $marker');
-      ok(await sendAs(airlock, outcome(d, 'nothing ran: expired')));
-      // Nothing new is judged until the hole's bytes are back.
-      final p2 = ok(await sendAs(loop, 'proposed\n$p\nanother'));
-      expect(await sendAs(airlock, allow(p2)), 'refused hole $marker');
-      expect(
-        await sendAs(airlock, outcome('-', 'root')),
-        'refused hole $marker',
-      );
-      ok(await startDispatch());
-      ok(await sendAs(airlock, allow(p2)));
-    });
-
-    test('before any marker, a hole stops decisions and outcomes', () async {
-      final p = await propose();
-      final lost = ok(await sendAs(loop, 'turn\n-\nlost later'));
-      lose(lost);
-      await restart();
-      expect(await sendAs(airlock, allow(p)), 'refused hole $lost');
-      expect(await sendAs(airlock, outcome('-', 'root')), 'refused hole $lost');
+      expect(await sendAs(airlock, '${deny(p)} again'), 'refused hole $d');
+      expect(await sendAs(driver, outcome(d, 'ran it')), 'refused hole $d');
     });
 
     test('a decision on an entry whose trajectory is lost waits for its '
         'bytes', () async {
-      ok(await startDispatch());
       final assigned = ok(
         await sendAs(
           loop,
@@ -2634,7 +2593,6 @@ void main() {
     });
 
     test('a deny attaches to an entry of any kind', () async {
-      ok(await startDispatch());
       final p = await propose();
       final turn = ok(await sendAs(loop, 'turn\n$p\nnot a proposal'));
       ok(await sendAs(airlock, deny(turn)));
@@ -2645,7 +2603,6 @@ void main() {
     });
 
     test('a decision is refused what an attached root is', () async {
-      ok(await startDispatch());
       final unowned = ok(await sendAs(loop, 'turn\n-\nloose'));
       expect(await sendAs(airlock, allow(unowned)), 'refused parent-unowned');
       final unknown = 'c0' * 32;
@@ -2666,7 +2623,6 @@ void main() {
     });
 
     test('a decision names no previous outside a decision chain', () async {
-      ok(await startDispatch());
       final p = await propose();
       final c = ok(await closeTrajectory('a9' * 32));
       expect(
@@ -2675,8 +2631,7 @@ void main() {
       );
     });
 
-    test('an outcome is never a root after the marker', () async {
-      ok(await startDispatch());
+    test('an outcome is never a root', () async {
       expect(
         await sendAs(airlock, outcome('-', 'root outcome')),
         'refused outcome-not-root',
@@ -2688,7 +2643,6 @@ void main() {
     });
 
     test('only a user that may send decisions extends a decision', () async {
-      ok(await startDispatch());
       final p = await propose();
       final d = ok(await sendAs(airlock, allow(p)));
       expect(await sendAs(driver, outcome(d, 'ran it')), 'refused not-owner');
@@ -2697,7 +2651,6 @@ void main() {
 
     test('close refuses an Allow, but not a deny or the airlock\'s '
         'ending', () async {
-      ok(await startDispatch());
       final p1 = await propose();
       final d = ok(await sendAs(airlock, allow(p1)));
       final p2 = ok(await sendAs(loop, 'proposed\n$p1\nanother'));
@@ -2713,7 +2666,6 @@ void main() {
 
     test('a decision is refused while a hole may be one on its '
         'proposal', () async {
-      ok(await startDispatch());
       final p = await propose();
       final lost = ok(await sendAs(loop, 'turn\n-\nlost later'));
       File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
@@ -2722,19 +2674,8 @@ void main() {
       expect(await sendAs(airlock, deny(p)), 'refused hole $lost');
     });
 
-    test('a chain rooted before the marker keeps the old rules', () async {
-      final p = await propose();
-      final old = ok(await sendAs(airlock, allow(p)));
-      ok(await startDispatch());
-      // The old decision is no decision on p: the new airlock decides it.
-      ok(await sendAs(airlock, deny(p)));
-      // And its chain is unowned, as before.
-      ok(await sendAs(driver, outcome(old, 'stopped partway')));
-    });
-
     test('a restart refuses exactly what the live service did', () async {
       final p = await propose();
-      ok(await startDispatch());
       final d = ok(await sendAs(airlock, allow(p)));
       ok(await closeTrajectory(trajectory));
       await restart();
