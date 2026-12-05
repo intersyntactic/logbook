@@ -2444,10 +2444,11 @@ void main() {
   group('dispatch through the logbook', () {
     const loop = 5001, airlock = 5002, driver = 5003;
     const table =
-        '$loop users-assigned-to-trajectory proposed turn\n'
+        '$loop users-assigned-to-trajectory proposed turn reply-chunk\n'
         '$airlock airlock-decision-on-action '
         'outcome-of-proposed-action mission-ended trajectory-closed\n'
-        '$driver outcome-of-proposed-action\n';
+        '$driver outcome-of-proposed-action\n'
+        'attaching: reply-chunk\n';
     final trajectory = 'a1' * 32, mission = 'b1' * 32;
 
     /// The user on the other end of the next socket.
@@ -2574,6 +2575,37 @@ void main() {
       await restart();
       expect(await sendAs(airlock, '${deny(p)} again'), 'refused hole $d');
       expect(await sendAs(driver, outcome(d, 'ran it')), 'refused hole $d');
+      // Naming it as previous waits on its bytes too: whether it was a
+      // decision is in them.
+      expect(
+        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$d\n')),
+        'refused hole $d',
+      );
+    });
+
+    test('an attached chain whose trajectory is lost answers hole, never as '
+        'unowned', () async {
+      final assigned = ok(
+        await sendAs(
+          loop,
+          'users-assigned-to-trajectory\n-\n'
+          '{"trajectory":"$trajectory","mission":"$mission",'
+          '"loopUser":"$loop","suit":"5004"}',
+        ),
+      );
+      final r = ok(await sendAs(loop, 'reply-chunk\n-\n$assigned\nchunk 1'));
+      lose(assigned);
+      await restart();
+      // Read as unowned, any sender of reply-chunk could extend it.
+      expect(
+        await sendAs(loop, 'reply-chunk\n$r\nchunk 2'),
+        'refused hole $assigned',
+      );
+      expect(
+        await sendAs(loop, 'reply-chunk\n-\n$r\nchunk on it'),
+        'refused hole $assigned',
+      );
+      expect(await sendAs(airlock, deny(r)), 'refused hole $assigned');
     });
 
     test('a decision on an entry whose trajectory is lost waits for its '

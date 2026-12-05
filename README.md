@@ -351,8 +351,12 @@ starts a fresh logbook: none of an older logbook's chains carry across.
 - `outcome-of-proposed-action` is never a root (`refused outcome-not-root`).
 - A decision is refused `hole <id>` while a hole comes after the entry it
   decides on, since the hole may be a decision on it whose bytes were lost,
-  and while the chain of that entry starts at a hole, since whose trajectory
-  it is waits on those bytes (the same goes for any attached root).
+  and while whose that entry's chain is waits on lost bytes.
+- A chain's owner is unread when its start is a hole, or it is an attached
+  chain (a decision's included) whose parent's chain's owner is unread.
+  Anything that would extend such a chain, or attach to it, is refused
+  `hole <id>` naming the lost entry, never read as unowned or as not a
+  decision chain. Sending that entry's bytes again lifts it.
 
 Who owns what is read back from the logbook on every start, so a restart
 refuses exactly what the service refused before it. Each attached chain is

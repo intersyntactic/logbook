@@ -57,8 +57,10 @@
 /// recorded it, but not what it said, so not which chain it extended. A
 /// chain the hole starts, or whose tip comes before it, is refused
 /// `refused hole <id>` until the hole's bytes are sent again, which keeps
-/// them and answers `ok <id>`. A `mission-ended` or `trajectory-closed`
-/// closes whatever it names even when a hole cuts its chain.
+/// them and answers `ok <id>`. So is an attached chain whose parent's chain
+/// is one of those: who owns it is in the lost bytes. A `mission-ended` or
+/// `trajectory-closed` closes whatever it names even when a hole cuts its
+/// chain.
 library;
 
 import 'dart:convert';
@@ -407,6 +409,10 @@ final class LogbookService {
   /// The kinds that attach, as the last `started` entry's table says.
   var _attaching = <Kind>{};
 
+  /// Each attached chain whose owner cannot be read, by its start: the hole
+  /// whose bytes would say, on its parent's chain.
+  final _ownerUnreadBy = <ObjectId, ObjectId>{};
+
   /// Each decided entry's decision.
   final _decisionOn = <ObjectId, ObjectId>{};
 
@@ -561,6 +567,7 @@ final class LogbookService {
     _lastStarted = null;
     _trajectories.clear();
     _trajectoryOf.clear();
+    _ownerUnreadBy.clear();
     _endedMissions.clear();
     _closedTrajectories.clear();
     _attaching = {};
@@ -738,9 +745,7 @@ final class LogbookService {
       if (DecisionBody.parse(body) case DecisionBody(:final proposal)) {
         _proposalOf[entry] = proposal;
         _decisionOn.putIfAbsent(proposal, () => entry);
-        if (_trajectoryOf[_chainOf[proposal]] case final trajectory?) {
-          _trajectoryOf[entry] = trajectory;
-        }
+        _attach(entry, proposal);
       }
     } else if (OwnershipKind.of(kind) ==
         OwnershipKind.usersAssignedToTrajectory) {
@@ -765,13 +770,30 @@ final class LogbookService {
         }
       }
     } else if (_attaching.contains(kind)) {
-      if (_parentIn(body) case final parent?) {
-        if (_trajectoryOf[_chainOf[parent]] case final trajectory?) {
-          _trajectoryOf[entry] = trajectory;
-        }
-      }
+      if (_parentIn(body) case final parent?) _attach(entry, parent);
     }
   }
+
+  /// Joins the chain [entry] starts to the trajectory of [parent]'s chain,
+  /// or, when that chain's owner cannot be read, records the hole that
+  /// keeps it unread.
+  void _attach(ObjectId entry, ObjectId parent) {
+    final start = _chainOf[parent];
+    if (_trajectoryOf[start] case final trajectory?) {
+      _trajectoryOf[entry] = trajectory;
+    } else if (_ownerUnreadAt(start) case final hole?) {
+      _ownerUnreadBy[entry] = hole;
+    }
+  }
+
+  /// The hole that keeps the owner of the chain [start] begins unread: the
+  /// start itself when it is a hole, or the hole on an attached chain's
+  /// parent's chain. Null when the owner was read, or there is none.
+  ObjectId? _ownerUnreadAt(ObjectId? start) => switch (start) {
+    null => null,
+    _ when _holes.contains(start) => start,
+    _ => _ownerUnreadBy[start],
+  };
 
   /// Closes what a `mission-ended` or `trajectory-closed` with [body] names.
   /// Whether [kind] is one of them.
@@ -841,9 +863,8 @@ final class LogbookService {
     if (_proposalOf[start] case final decided?) {
       return 'decided-again ${decided.hex}';
     }
-    // A chain whose start is a hole has not been read: whether a trajectory
-    // owns it waits on those bytes.
-    if (_holes.contains(start)) return 'hole ${start.hex}';
+    // Whether a trajectory owns the chain waits on bytes that are lost.
+    if (_ownerUnreadAt(start) case final hole?) return 'hole ${hole.hex}';
     final trajectory = _trajectoryOf[start];
     if (trajectory == null) return 'parent-unowned';
     final at = _position[proposal]!;
@@ -898,6 +919,9 @@ final class LogbookService {
       if (_proposalOf[start] case final proposal?) {
         return _extendDecision(user, decides, proposal);
       }
+      // Who may extend it, and whether it is a decision chain, waits on
+      // bytes that are lost.
+      if (_ownerUnreadAt(start) case final hole?) return 'hole ${hole.hex}';
       if (decides) return 'decision-not-root';
       return owned(_trajectoryOf[start]);
     }
@@ -911,7 +935,7 @@ final class LogbookService {
     if (parent == null) return 'no-parent';
     final start = _chainOf[parent];
     if (start == null) return 'unknown ${parent.hex}';
-    if (_holes.contains(start)) return 'hole ${start.hex}';
+    if (_ownerUnreadAt(start) case final hole?) return 'hole ${hole.hex}';
     final trajectory = _trajectoryOf[start];
     return trajectory == null ? 'parent-unowned' : owned(trajectory);
   }

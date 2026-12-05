@@ -16,8 +16,13 @@
 - **Breaking: these rules hold from a logbook's first entry.** A deployment
   that moves to them starts a fresh logbook; an older logbook's decisions
   and root outcomes would be refused if carried across.
-- An attached root whose parent's chain starts at a hole is refused
-  `hole <id>`, not `parent-unowned`. New refusals: `decided-again <id>`,
+- **A chain whose owner is unread answers `hole <id>`.** Its start is a
+  hole, or it is an attached chain (a decision's included) whose parent's
+  chain's owner is unread. Extending it, attaching to it, or naming it as a
+  decision's previous is refused `hole <id>` naming the lost entry. Before,
+  an attached chain whose trajectory's bytes were lost read as unowned, so
+  any sender of its kind could extend it, and an attached root on it was
+  `parent-unowned`. New refusals: `decided-again <id>`,
   `decision-body`, `decision-not-root`, `outcome-not-root`.
 - **Breaking:** `OwnershipKind` gains `decisionOnAction`, so
   `bin/ownership_kinds` prints one more kind and a sender table listing it
@@ -25,7 +30,7 @@
 - A reader's trajectory word for a decision, and for the outcomes after it,
   is the trajectory of the entry it decides on, not `-`.
 - Takes, the read allow-list and `not-yet` come in later parts.
-- **The code hash changes**: `5d9b89fcfe33cd16afbd58b0f41a3ead054b2e0989b5e962d8c194df73b2ad74`.
+- **The code hash changes**: `ba719fca9a917584948401078b7eafe42f59cf3e731778161eb22f2699b886bc`.
 
 ## 0.8.2
 
