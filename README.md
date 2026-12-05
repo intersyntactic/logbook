@@ -12,7 +12,10 @@ import 'dart:io';
 import 'package:is_logbook/is_logbook.dart';
 
 void main() {
-  final logbook = Logbook.open(Directory('logbook'))!;
+  // The folder must be there before the first open. In a deployment, make
+  // it, and write its parent out to disk, when setting the logbook up.
+  final folder = Directory('logbook')..createSync();
+  final logbook = Logbook.open(folder)!;
   final id = logbook.add(utf8.encode('hello'));
   print('$id, written by ${logbook.codeHash}');
   logbook.close();
@@ -187,14 +190,18 @@ and written out to disk by whoever sets the logbook up: opening never makes
 it, since only the folder holding it can say its name. Opening makes
 `objects/` and all 256 of its `objects/<2>/` folders inside it, and writes
 `objects/` and the logbook's folder out to disk every time, so folders an
-earlier process made and never wrote out are written out too. Each `add` then writes its bytes to a
+earlier process made and never wrote out are written out too, and writes
+`entries` out, so every entry already there is on disk before anything is
+added or answered. Each `add` then writes its bytes to a
 temporary file, flushes it and writes it out to disk, renames it into its
 folder, and writes that folder out, before it adds the entry; it flushes
 the entry and writes it out before it answers. An entry that cannot be
 written out is taken back off before the add fails, so nothing it failed
 to write out can be read, or acknowledged, as in; the shorter file is
-written out too. Bytes already in their folder (copied in, say) are written
-out before their entry, since they are not known to be on disk. Writing out goes through the C library: `fsync` on
+written out too. A take-back that fails as well closes the logbook (a
+`StateError`, which stops the service so it is started again). Bytes
+already in their folder (copied in, say) are written out before their
+entry, since they are not known to be on disk. Writing out goes through the C library: `fsync` on
 Linux, `F_FULLFSYNC` on macOS, where `fsync` stops at the drive's cache (a
 macOS file system that cannot do it fails rather than doing less). An add
 that is cut off partway leaves at most bytes no entry names, which nothing

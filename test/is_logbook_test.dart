@@ -629,6 +629,55 @@ void main() {
       expect((writing.check() as Intact).count, 2);
     });
 
+    test('an entry neither written out nor taken back closes the logbook, '
+        'and opening it again writes `entries` out first', () {
+      final d = Directory('${dir.path}-closed')..createSync();
+      addTearDown(() => d.deleteSync(recursive: true));
+      var failEntries = false;
+      final writing = Logbook.open(
+        d,
+        syncToDisk: (entity) {
+          if (failEntries && entity.path.endsWith('/entries')) {
+            throw FileSystemException('cannot write out', entity.path);
+          }
+        },
+      )!;
+      writing.add(bytesOf('first'));
+      failEntries = true;
+      expect(() => writing.add(bytesOf('second')), throwsStateError);
+      // Closed, even once the disk would take writes again.
+      failEntries = false;
+      expect(() => writing.add(bytesOf('third')), throwsStateError);
+      writing.close();
+      final synced = <String>[];
+      Logbook.open(d, syncToDisk: (e) => synced.add(e.path))!.close();
+      expect(synced, contains('${d.path}/entries'));
+    });
+
+    test('a temporary file whose write-out fails is removed', () {
+      final d = Directory('${dir.path}-tmp')..createSync();
+      addTearDown(() => d.deleteSync(recursive: true));
+      final writing = Logbook.open(
+        d,
+        syncToDisk: (entity) {
+          if (entity.path.endsWith('.tmp')) {
+            throw FileSystemException('cannot write out', entity.path);
+          }
+        },
+      )!;
+      addTearDown(writing.close);
+      expect(
+        () => writing.add(bytesOf('kept nowhere')),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(
+        Directory('${d.path}/objects')
+            .listSync(recursive: true)
+            .whereType<File>(),
+        isEmpty,
+      );
+    });
+
     test('opens only a folder that is already there, and makes nothing '
         'outside it', () {
       final absent = Directory('${dir.path}-absent/log');
@@ -678,14 +727,14 @@ void main() {
       logbook.add(bytesOf('on disk'));
       syncToDisk(dir);
       syncToDisk(entries());
+      // The errno is read after the call that failed, so it is only checked
+      // to be one; that the call failed is what is certain.
       expect(
         () => syncToDisk(Directory('${dir.path}/not-here')),
         throwsA(
-          isA<FileSystemException>().having(
-            (e) => e.osError?.errorCode,
-            'errno',
-            2, // ENOENT on Linux and macOS
-          ),
+          isA<FileSystemException>()
+              .having((e) => e.path, 'path', '${dir.path}/not-here')
+              .having((e) => e.osError, 'osError', isNotNull),
         ),
       );
     });

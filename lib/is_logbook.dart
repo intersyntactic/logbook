@@ -275,6 +275,10 @@ final class Logbook {
     }
     syncToDisk(objects);
     syncToDisk(dir);
+    // Every entry here, from any earlier process, is on disk before this
+    // one adds or answers anything.
+    final entries = File('${dir.path}/entries');
+    if (entries.existsSync()) syncToDisk(entries);
   }
 
   /// Deletes the claims of processes that ended without closing: a claim
@@ -354,10 +358,12 @@ final class Logbook {
   /// Throws the [FileSystemException] that stopped it, having added nothing:
   /// an entry written but not written out to disk is taken back off, and
   /// the shorter `entries` written out, before the exception leaves, so
-  /// adding again records the bytes once. Only a process killed between
-  /// writing an entry and taking it back, or a take-back that fails too
-  /// (whose exception is then the one thrown), leaves one in that this add
-  /// did not answer for; [check] shows it, and its bytes are on disk.
+  /// adding again records the bytes once. A take-back that fails too closes
+  /// this logbook and throws a [StateError]: it adds nothing more, so
+  /// nothing goes on to read that entry as in, and opening it again writes
+  /// `entries` out before anything else. Only that, or a process killed
+  /// between writing an entry and taking it back, leaves one in that no add
+  /// answered for; its bytes are on disk.
   ObjectId add(Uint8List bytes) => _add(bytes).object;
 
   /// Adds as [add] does, and returns the hash of the entry it wrote, which a
@@ -408,12 +414,23 @@ final class Logbook {
       _syncToDisk(file);
     } else {
       final tmp = File('${file.path}.$pid.tmp');
-      // Flushed through the handle that wrote it, which is where a write
-      // error is reported, then written out in full: on macOS a flush stops
-      // at the drive's cache.
-      tmp.writeAsBytesSync(bytes, flush: true);
-      _syncToDisk(tmp);
-      tmp.renameSync(file.path);
+      try {
+        // Flushed through the handle that wrote it, which is where a write
+        // error is reported, then written out in full: on macOS a flush
+        // stops at the drive's cache.
+        tmp.writeAsBytesSync(bytes, flush: true);
+        _syncToDisk(tmp);
+        tmp.renameSync(file.path);
+      } on Object {
+        // A temporary file nothing will read: removed when it can be, and
+        // the failure that stopped the add is the one thrown.
+        try {
+          if (tmp.existsSync()) tmp.deleteSync();
+        } on FileSystemException {
+          // Left for the next add of these bytes from this process.
+        }
+        rethrow;
+      }
     }
     _syncToDisk(file.parent);
   }
@@ -454,10 +471,21 @@ final class Logbook {
           // An entry not on disk is taken back off, and the shorter file
           // written out, so a failed add adds nothing anyone could read, and
           // acknowledge, as in, even after a power cut.
-          f
-            ..truncateSync(length)
-            ..flushSync();
-          _syncToDisk(File('${dir.path}/entries'));
+          try {
+            f
+              ..truncateSync(length)
+              ..flushSync();
+            _syncToDisk(File('${dir.path}/entries'));
+          } on Object catch (e) {
+            // An entry neither on disk nor taken back: this logbook is
+            // closed and writes no more, so nothing goes on to read it as in.
+            // Opening it again writes `entries` out before anything else.
+            close();
+            throw StateError(
+              'an entry could not be written out ($e) nor taken back; '
+              'open the logbook again',
+            );
+          }
           rethrow;
         }
         return EntryHash.of(entry);

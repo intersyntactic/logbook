@@ -90,7 +90,9 @@ Future<int> _run(
   final Logbook? logbook;
   try {
     logbook = Logbook.open(Directory(dir));
-  } on FileSystemException catch (e) {
+  } on Object catch (e) {
+    // A missing folder, one claimed by this process, or a system the
+    // logbook cannot write out on: each said in one line.
     return fail('$dir: $e');
   }
   if (logbook == null) {

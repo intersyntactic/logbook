@@ -10,7 +10,9 @@
   logbook's: it may belong to someone else, or be one the logbook's user can
   enter but not read. Inside it, opening makes `objects/` and all 256
   `objects/<2>/` folders, and writes `objects/` and the logbook's folder out
-  on every open, so no add ever makes a folder.
+  on every open, so no add ever makes a folder, and writes out `entries`,
+  so every entry an earlier process left is on disk before this one adds
+  or answers anything.
 - **`add` keeps the bytes before it adds their entry, and writes both out
   to disk.** The object's file is flushed through the handle that wrote it
   (where Linux reports a write error), written out, renamed into its
@@ -24,9 +26,12 @@
   adds nothing**: an entry written but not written out is taken back off,
   and the shorter file written out, before the exception leaves. So adding
   again records the bytes once, and the service never acknowledges, as a
-  duplicate, an entry that isn't on disk. Only a process killed between
-  writing an entry and taking it back, or a take-back that fails too, leaves
-  one in, and its bytes are on disk. `ObjectNotKept` is no longer thrown and
+  duplicate, an entry that isn't on disk. A take-back that fails too closes
+  the logbook and throws a `StateError`, which the service doesn't catch,
+  so it stops and is started again, and opening writes `entries` out first.
+  Only that, or a process killed between writing an entry and taking it
+  back, leaves one in that no add answered for, and its bytes are on disk.
+  A temporary file whose write fails is removed. `ObjectNotKept` is no longer thrown and
   is deprecated.
 - Writing out goes through the C library (`dart:ffi`, no new package):
   `fsync` on Linux, `F_FULLFSYNC` on macOS, where `fsync` stops at the
@@ -37,10 +42,11 @@
   it can name the wrong cause; that it failed is always right.
 - In the service, a read record that can't be kept now adds nothing, so
   failing storage no longer grows the logbook with holes. The service
-  reports a logbook folder that isn't there and exits.
+  reports, in one line, a logbook folder that isn't there, one this process
+  has claimed, or a system it can't write out on, and exits.
 - Cost: three write-outs per add, about 9 ms on macOS. Not yet proven by
   pulling the plug: see issue 13.
-- **The code hash changes**: `7b36a4bdf1c8710879b3164d6a9ef95ed6d66f2994ecdfca1c10709bac20b3da`.
+- **The code hash changes**: `6cc0103dbf5efd9495a37bc18ad0784a998ecb7b4cd9a8544446cd0f89716c0a`.
 
 ## 0.7.2
 
