@@ -356,7 +356,9 @@ it. A reader sends one line:
   above.)
 - `tip <entry>`: answered `tip <id>`, the last entry on that entry's chain
   the reader may see (below), which for a reader that sees the whole chain
-  is its tip.
+  is its tip. An entry the reader may see that is in no chain (one written
+  without a header, or one that could not join the chain its header names)
+  has no tip: it is answered `nochain <entry>`, which is not a refusal.
 - `get <entry>`: that entry, as `subscribe` sends it, with one more word
   after the trajectory: the 96 bytes that record it, in hex, whose bytes 64–95
   are `<entry>`, for a reader that also checks the logbook's chain. They
@@ -381,7 +383,8 @@ sender's, and a user the kernel cannot name is refused
 line in the sender table gives it the entry's kind. Any kind the logbook
 holds can be given, `started` among them; `*` alone gives every kind, and
 lets `get` and `tip` reach entries with no header or whose bytes are lost,
-which `subscribe` never sends:
+which `subscribe` never sends (`tip` of an entry with no header says
+`nochain`):
 
     reads: airlock event-admitted-to-mission users-assigned-to-trajectory
     reads: backup *
@@ -408,9 +411,14 @@ that reader may see.
 The service writes two kinds of its own, which no sender table may name.
 Each is a root, its body a JSON object naming the run's `started` entry:
 
-- `read-accepted`, one per accepted subscription: `subscription` (the
-  how-manyth since the service started), `user`, `kinds` (`*` or a list)
-  and `from` (`start` or an entry).
+- `read-accepted`, an accepted subscription: `user`, `kinds` (`*` or a
+  list), `from` (`start` or an entry), and `count`. Subscriptions are
+  counted per user and kinds asked (in any order) since the service
+  started, and recorded when the count reaches 1, 2, 4, 8 and so on, so a
+  reader that resubscribes in a loop adds a few entries, not one per
+  attempt. `from` is not part of what is counted, since a reader that
+  reconnects asks from the last entry it was sent, which changes each
+  time; a record's `from` is that of the subscription it records.
 - `read-refused`, a refusal: `user` (null when the kernel named none),
   `refused` (`user-unknown`, `not-a-request`, `not-granted` with its
   `kind`, or `unknown`), and `count`. Refusals are counted per user and

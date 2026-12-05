@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.2
+
+- **Accepted subscriptions are counted**, as refusals are: per user and
+  kinds asked, recorded at counts 1, 2, 4, 8 and so on. A reader that
+  resubscribes in a loop used to add one `read-accepted` entry per attempt.
+  The record's `subscription` field is now `count`.
+- **`tip` of an entry in no chain answers `nochain <entry>`.** For a reader
+  that may see such an entry (one with no header, which only a `*` reader
+  can), `tip` used to say `refused unknown` and count it as a refusal.
+  An entry the logbook does not hold is still `refused unknown`, to every
+  reader.
+- The write socket's `failed <why>` is kept to one line, as the read
+  socket's already was.
+- A start that fails after binding its sockets (the logbook can't be read
+  back, say) now closes them and removes their files.
+- **The code hash changes**: `bbb69822a1568590d3de08b4c4ecc5b53b34fb7adcacbe00750933e068c1bcf0`.
+
 ## 0.7.1
 
 - **A `one-user: <user>` line in the sender table**, for a box one person

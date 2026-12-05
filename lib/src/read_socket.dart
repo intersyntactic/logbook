@@ -52,9 +52,8 @@ abstract interface class LogAsReaderSeesIt {
   /// [entry] as the reader may have it.
   GetAnswer get(ObjectId entry);
 
-  /// The last entry the reader may see on [entry]'s chain; null when the
-  /// reader may not see [entry], or the logbook does not hold it.
-  ObjectId? tip(ObjectId entry);
+  /// The last entry the reader may see on [entry]'s chain.
+  TipAnswer tip(ObjectId entry);
 }
 
 /// A subscription's walk through the logbook's order.
@@ -156,6 +155,16 @@ final class SomeKindsAsked extends KindsAsked {
   @override
   bool wants(Kind kind) => kinds.contains(kind);
 
+  /// Equal to another asking for the same kinds, in any order.
+  @override
+  bool operator ==(Object other) =>
+      other is SomeKindsAsked &&
+      other.kinds.length == kinds.length &&
+      other.kinds.containsAll(kinds);
+
+  @override
+  int get hashCode => Object.hashAllUnordered(kinds);
+
   @override
   String toString() => kinds.join(',');
 }
@@ -220,6 +229,29 @@ final class Unreadable extends GetAnswer {
 }
 
 enum LostBytes { missing, corrupt }
+
+/// What `tip` finds.
+sealed class TipAnswer {
+  const TipAnswer();
+}
+
+/// The last entry the reader may see on the entry's chain.
+final class TipFound extends TipAnswer {
+  const TipFound(this.tip);
+
+  final ObjectId tip;
+}
+
+/// An entry the reader may see that is in no chain: it has no header, or
+/// could not join the chain its header names. It has no tip.
+final class InNoChain extends TipAnswer {
+  const InNoChain();
+}
+
+/// An entry the logbook does not hold, or one the reader may not see.
+final class TipNotHeld extends TipAnswer {
+  const TipNotHeld();
+}
 
 /// An entry whose bytes could not be read, with why on one line.
 final class GetFailed extends GetAnswer {
@@ -342,22 +374,22 @@ sealed class ReadRecord {
   Map<String, Object?> get fields;
 }
 
-/// The [subscription]th subscription accepted since the service started:
-/// [user] reading [kinds] from [from].
+/// A subscription of [user] to [kinds], accepted, here from [from]: the
+/// [count]th of [user] to [kinds] since the service started.
 final class ReadAccepted extends ReadRecord {
-  const ReadAccepted(this.user, this.kinds, this.from, this.subscription);
+  const ReadAccepted(this.user, this.kinds, this.from, this.count);
 
   final UserId user;
   final KindsAsked kinds;
   final SubscribeFrom from;
-  final int subscription;
+  final int count;
 
   @override
   Kind get kind => ReadRecord.acceptedKind;
 
   @override
   Map<String, Object?> get fields => {
-    'subscription': subscription,
+    'count': count,
     'user': user.number,
     'kinds': switch (kinds) {
       EveryKindAsked() => '*',
@@ -391,9 +423,10 @@ final class ReadRefused extends ReadRecord {
 /// Serves the read socket for [_logbook], reading who is on the other end
 /// of each connection with [_socketUserReader].
 ///
-/// Records one entry per accepted subscription. Refusals are counted per
-/// user and refusal, and recorded when the count is 1, 2, 4, 8 and so on, so
-/// a reader refused in a loop adds a few entries, not one per attempt.
+/// Accepted subscriptions are counted per user and kinds asked, refusals per
+/// user and refusal, and each is recorded when its count is 1, 2, 4, 8 and
+/// so on, so a reader that reconnects in a loop adds a few entries, not one
+/// per attempt.
 final class ReadSocket {
   ReadSocket(this._logbook, this._socketUserReader);
 
@@ -404,7 +437,7 @@ final class ReadSocket {
   final SocketUserReader _socketUserReader;
   final _subscriptions = <_Subscription>{};
   final _refusals = <(UserId?, ReadRefusal), int>{};
-  var _accepted = 0;
+  final _accepted = <(UserId, KindsAsked), int>{};
 
   /// Every connection not yet dropped, subscribed or not.
   final _connections = <Socket>{};
@@ -486,10 +519,14 @@ final class ReadSocket {
   void _count(UserId? user, ReadRefusal refusal) {
     final key = (user, refusal);
     final count = _refusals[key] = (_refusals[key] ?? 0) + 1;
-    if (count & (count - 1) == 0) {
+    if (_isRecorded(count)) {
       _logbook.record(ReadRefused(user, refusal, count));
     }
   }
+
+  /// Whether the [count]th of something is recorded: when it is a power of
+  /// two.
+  static bool _isRecorded(int count) => count & (count - 1) == 0;
 
   /// `get <entry>`, `tip <entry>`, or `subscribe <kinds> from <entry>`, from
   /// the user in [reading]: `<kinds>` is `*` or names joined by commas, and
@@ -534,9 +571,11 @@ final class ReadSocket {
       case ['tip', final hex] when ObjectId.parse(hex) != null:
         final entry = ObjectId.parse(hex)!;
         switch (view.tip(entry)) {
-          case final tip?:
+          case TipFound(:final tip):
             say('tip ${tip.hex}');
-          case null:
+          case InNoChain():
+            say('nochain ${entry.hex}');
+          case TipNotHeld():
             refuse(user, Unknown(entry));
         }
       case ['subscribe', final words, 'from', final after]:
@@ -557,7 +596,10 @@ final class ReadSocket {
             if (after == null) return refuse(user, Unknown(entry));
             feed = after;
         }
-        if (!_logbook.record(ReadAccepted(user, kinds, from, ++_accepted))) {
+        final key = (user, kinds);
+        final count = _accepted[key] = (_accepted[key] ?? 0) + 1;
+        if (_isRecorded(count) &&
+            !_logbook.record(ReadAccepted(user, kinds, from, count))) {
           return say('failed the read could not be recorded');
         }
         // The backlog and the live entries are one walk through the order,

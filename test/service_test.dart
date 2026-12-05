@@ -1802,6 +1802,23 @@ void main() {
         expect(await readAs(5002, 'tip $w'), 'tip $w');
       });
 
+      test('tip of an entry in no chain says so, refusing no one', () async {
+        // Not through the service: it reads the logbook back on start.
+        service.logbook.add(bytesOf('no header'));
+        final plain = ObjectId.of(bytesOf('no header')).hex;
+        await startReading(
+          '5001 turn witnessed\nreads: 5002 *\nreads: 5003 turn\n',
+        );
+        final before = count();
+        expect(await readAs(5002, 'tip $plain'), 'nochain $plain');
+        expect(count(), before, reason: 'no refusal is recorded');
+        // A reader that may not see it is told what it is told of no entry.
+        expect(await readAs(5003, 'tip $plain'), 'refused unknown $plain');
+        // An entry the logbook does not hold is unknown even to `*`.
+        final unknown = ObjectId.of(bytesOf('never written')).hex;
+        expect(await readAs(5002, 'tip $unknown'), 'refused unknown $unknown');
+      });
+
       test('* reads every kind, and the started entries', () async {
         await startReading('5001 turn witnessed\nreads: 5002 *\n');
         final got = await subscribeAs(5002, 'subscribe * from start');
@@ -1888,26 +1905,61 @@ void main() {
 
       setUp(() => startReading('5001 turn\nreads: 5002 turn\n'));
 
-      test('each accepted subscription, naming its reader, kinds, start and '
-          "this run's started entry", () async {
+      test('an accepted subscription, naming its reader, kinds, start, count '
+          "and this run's started entry", () async {
         await subscribeAs(5002, 'subscribe turn from start');
         final t = ok(await sendAs(5001, 'turn\n-\nt'));
         await subscribeAs(5002, 'subscribe turn from $t');
         final started = startedOfThisRun();
         expect(record(count() - 2, 'read-accepted'), {
           'started': started,
-          'subscription': 1,
+          'count': 1,
           'user': 5002,
           'kinds': ['turn'],
           'from': 'start',
         });
         expect(record(count(), 'read-accepted'), {
           'started': started,
-          'subscription': 2,
+          'count': 2,
           'user': 5002,
           'kinds': ['turn'],
           'from': t,
         });
+      });
+
+      test('a reader resubscribing in a loop, wherever from, is counted and '
+          'recorded at 1, 2, 4, 8 and on', () async {
+        final t = ok(await sendAs(5001, 'turn\n-\nt'));
+        final before = count();
+        for (var i = 0; i < 5; i++) {
+          await subscribeAs(
+            5002,
+            'subscribe turn from ${i.isEven ? t : 'start'}',
+          );
+        }
+        expect(
+          [
+            for (var n = before + 1; n <= count(); n++)
+              record(n, 'read-accepted')['count'],
+          ],
+          [1, 2, 4],
+        );
+      });
+
+      test('kinds asked in another order are the same kinds; other kinds are '
+          'counted apart', () async {
+        await startReading('5001 turn witnessed\nreads: 5002 turn witnessed\n');
+        final before = count();
+        await subscribeAs(5002, 'subscribe turn,witnessed from start');
+        await subscribeAs(5002, 'subscribe witnessed,turn from start');
+        await subscribeAs(5002, 'subscribe turn from start');
+        expect(
+          [
+            for (var n = before + 1; n <= count(); n++)
+              record(n, 'read-accepted')['count'],
+          ],
+          [1, 2, 1],
+        );
       });
 
       test('a refusal, counted, and recorded at 1, 2, 4, 8 and on', () async {
@@ -2127,6 +2179,25 @@ void main() {
       // Nothing was added: the check comes before the logbook is read.
       expect((logbook.check() as Intact).count, 1);
       logbook.close();
+      service = await start('$me turn\n');
+    });
+
+    test('a start that fails after binding leaves no socket', () async {
+      await service.close();
+      // Closed, so reading it back fails once both sockets are bound.
+      final logbook = Logbook.open(dir)!..close();
+      await expectLater(
+        LogbookService.start(
+          logbook,
+          SenderTable.parse(bytesOf(withReader('$me turn\n'))),
+          socket,
+          readSocket: readSocket,
+          othersMayConnect: (_) => false,
+        ),
+        throwsA(anything),
+      );
+      expect(socket.existsSync(), isFalse);
+      expect(readSocket.existsSync(), isFalse);
       service = await start('$me turn\n');
     });
 

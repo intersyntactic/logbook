@@ -456,10 +456,21 @@ final class LogbookService {
         .._readSocket = readSocket
         .._reads = ReadSocket(_Readers(service), reader);
     }
-    service._load();
-    service._healStarted();
-    service._append(Kind.started, service._lastStarted, senders.bytes);
-    service._recordMissingUids();
+    try {
+      service._load();
+      service._healStarted();
+      service._append(Kind.started, service._lastStarted, senders.bytes);
+      service._recordMissingUids();
+    } on Object {
+      // Nothing listens yet, so unbinding answers no one.
+      await service._server.close();
+      if (socket.existsSync()) socket.deleteSync();
+      if (service._readServer case final readServer?) {
+        await readServer.close();
+        if (readSocket!.existsSync()) readSocket.deleteSync();
+      }
+      rethrow;
+    }
     // Readers are answered only once this run's `started` exists, which
     // every read record names.
     if ((service._readServer, service._reads) case (
@@ -951,7 +962,7 @@ final class LogbookService {
       // The entry may be in even though the add failed: read the chains
       // back rather than guess.
       _load();
-      return 'failed ${e.message}';
+      return 'failed ${OneLine.of(e.message)}';
     }
   }
 
@@ -962,7 +973,7 @@ final class LogbookService {
     try {
       if (!logbook.keep(request)) return 'refused unknown ${entry.hex}';
     } on FileSystemException catch (e) {
-      return 'failed ${e.message}';
+      return 'failed ${OneLine.of(e.message)}';
     } finally {
       _load();
       _reads?.added();
@@ -1052,17 +1063,20 @@ final class _ReaderView implements LogAsReaderSeesIt {
   /// nothing it is told. A hole is in no order, so the chain of a hole alone
   /// has [entry] as its last visible entry.
   @override
-  ObjectId? tip(ObjectId entry) {
+  TipAnswer tip(ObjectId entry) {
+    if (!_service._entries.containsKey(entry) || !_visible(entry)) {
+      return const TipNotHeld();
+    }
     final start = _service._chainOf[entry];
-    if (start == null || !_visible(entry)) return null;
+    if (start == null) return const InNoChain();
     final tip = _service._tipOf[start]!;
-    if (_visible(tip)) return tip;
+    if (_visible(tip)) return TipFound(tip);
     final order = _service._order;
     for (var at = order.length - 1; at >= 0; at--) {
       final e = order[at].entry;
-      if (_service._chainOf[e] == start && _visible(e)) return e;
+      if (_service._chainOf[e] == start && _visible(e)) return TipFound(e);
     }
-    return entry;
+    return TipFound(entry);
   }
 
   @override
