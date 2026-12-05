@@ -2524,6 +2524,46 @@ void main() {
       );
     });
 
+    test('a decision on an entry of a decision chain is a second decision on '
+        'its proposal', () async {
+      ok(await startDispatch());
+      final p = await propose();
+      final d = ok(await sendAs(airlock, allow(p)));
+      expect(await sendAs(airlock, deny(d)), 'refused decided-again $p');
+      final o = ok(await sendAs(airlock, outcome(d, 'nothing ran')));
+      expect(await sendAs(airlock, allow(o)), 'refused decided-again $p');
+    });
+
+    test('a decision stays registered when the bytes of its trajectory are '
+        'lost', () async {
+      ok(await startDispatch());
+      final assigned = ok(
+        await sendAs(
+          loop,
+          'users-assigned-to-trajectory\n-\n'
+          '{"trajectory":"$trajectory","mission":"$mission",'
+          '"loopUser":"$loop","suit":"5004"}',
+        ),
+      );
+      final p = ok(await sendAs(loop, 'proposed\n$assigned\nfetch a page'));
+      final d = ok(await sendAs(airlock, allow(p)));
+      for (final lost in [assigned, p]) {
+        File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
+            .deleteSync();
+        await restart();
+        expect(
+          await sendAs(driver, outcome(d, 'ran it')),
+          'refused not-owner',
+          reason: 'lost $lost',
+        );
+        expect(
+          await sendAs(airlock, '${deny(p)} again'),
+          'refused decided-again $p',
+          reason: 'lost $lost',
+        );
+      }
+    });
+
     test('a deny attaches to an entry of any kind', () async {
       ok(await startDispatch());
       final p = await propose();

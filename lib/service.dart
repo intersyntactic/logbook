@@ -50,8 +50,9 @@
 /// `decided-again <id>`). A deny may attach after the trajectory closes; an
 /// `Allow` may not. Until a take, only a user the sender table lets send
 /// decisions extends a decision's chain, and closing never freezes it. A
-/// [Kind.outcomeOfProposedAction] is never a root. Chains rooted before the
-/// marker keep the rules they were added under.
+/// [Kind.outcomeOfProposedAction] is never a root. A chain rooted before the
+/// marker keeps the old rules for every kind but a decision: any decision
+/// sent after the marker is held to these, so none can extend an old chain.
 ///
 /// An entry whose bytes are missing or corrupt is a hole: the logbook
 /// recorded it, but not what it said, so not which chain it extended. A
@@ -746,11 +747,13 @@ final class LogbookService {
       // Only a decision rooted after dispatch started attaches; one before it
       // is a plain root, read by its own body as it always was.
       if (!_dispatching) return;
+      // Registered from its own body, so losing the bytes of the entry it
+      // decides on, or of that entry's trajectory, never unregisters it.
       if (DecisionBody.parse(body) case DecisionBody(:final proposal)) {
+        _proposalOf[entry] = proposal;
+        _decisionOn.putIfAbsent(proposal, () => entry);
         if (_trajectoryOf[_chainOf[proposal]] case final trajectory?) {
           _trajectoryOf[entry] = trajectory;
-          _proposalOf[entry] = proposal;
-          _decisionOn.putIfAbsent(proposal, () => entry);
         }
       }
     } else if (OwnershipKind.of(kind) ==
@@ -845,11 +848,16 @@ final class LogbookService {
     final proposal = decision.proposal;
     final start = _chainOf[proposal];
     if (start == null) return 'unknown ${proposal.hex}';
-    final trajectory = _trajectoryOf[start];
-    if (trajectory == null) return 'parent-unowned';
     if (_decisionOn.containsKey(proposal)) {
       return 'decided-again ${proposal.hex}';
     }
+    // An entry on a decision chain (the decision, or what follows it) is
+    // that chain's proposal, decided already.
+    if (_proposalOf[start] case final decided?) {
+      return 'decided-again ${decided.hex}';
+    }
+    final trajectory = _trajectoryOf[start];
+    if (trajectory == null) return 'parent-unowned';
     final at = _position[proposal]!;
     for (final hole in _holes) {
       if (_position[hole]! > at) return 'hole ${hole.hex}';
@@ -899,7 +907,7 @@ final class LogbookService {
     }
     if (header.previous case final previous?) {
       if (assigns) return 'users-assigned-not-root';
-      final start = _chainOf[previous]!;
+      final start = _chainOf[previous];
       if (_proposalOf[start] case final proposal?) {
         return _extendDecision(user, decides, proposal);
       }

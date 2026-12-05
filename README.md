@@ -328,7 +328,10 @@ is that trajectory's loop user, and it closes with the trajectory's mission:
 
 The airlock's decisions and their outcomes follow stricter rules once the
 airlock writes `dispatch-through-logbook-started`. They hold for every chain
-rooted after the first one; a chain rooted before it keeps the rules above.
+rooted after the first one. A chain rooted before it keeps the rules above
+for every kind but a decision: any decision sent after the marker follows
+these rules, so none can extend an old chain and slip past one decision per
+entry.
 
 - `airlock-decision-on-action` is a root that attaches by itself, with no
   `attaching:` line (a table that lists it there is refused). Its first body
@@ -336,7 +339,10 @@ rooted after the first one; a chain rooted before it keeps the rules above.
   has `pool <name>` and `valid-until <ms>` lines, and a deny has neither
   (is_logbook_format's `DecisionBody`). It joins that entry's trajectory.
 - One decision per entry: a second is `refused decided-again <entry>`, and
-  so is a decision that names a decision chain as previous. Resending the
+  so is a decision on an entry of a decision chain, or one that names a
+  decision chain as previous (both answer with that chain's proposal). A
+  decision is known by its own body, so it stays one when the bytes of the
+  entry it decides on are lost. Resending the
   same bytes is still `refused duplicate <id>`. A decision naming any other
   previous is `refused decision-not-root`, and one whose body doesn't read
   is `refused decision-body`.

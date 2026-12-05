@@ -6,12 +6,16 @@
   first `dispatch-through-logbook-started`, an `airlock-decision-on-action`
   attaches by itself to the entry its body names (is_logbook_format's
   `DecisionBody`), joins that entry's trajectory, and is its only decision
-  (`refused decided-again <entry>`). An `Allow` is refused after close; a
+  (`refused decided-again <entry>`), as is a decision on any entry of a
+  decision chain. A decision is known by its own body, so losing the bytes
+  of the entry it decides on never unregisters it. An `Allow` is refused
+  after close; a
   deny isn't. Until a take, only a user the sender table lets send decisions
   extends a decision's chain, and close never freezes it.
   `outcome-of-proposed-action` is never a root. A decision is refused
   `hole <id>` while a hole comes after the entry it decides on. Chains
-  rooted before the marker keep the old rules. New refusals:
+  rooted before the marker keep the old rules for every kind but a
+  decision: no decision sent after the marker can extend one. New refusals:
   `decided-again <id>`, `decision-body`, `decision-not-root`,
   `outcome-not-root`.
 - **Breaking:** `OwnershipKind` gains `dispatchStarted` and
@@ -20,7 +24,7 @@
 - Takes, the read allow-list and `not-yet` come in later parts.
 - Moves is_logbook_format to `^0.2.3`, for `DecisionBody` and the dispatch
   kinds.
-- **The code hash changes**: `3ca2d4f58b26857b6a7fb5210ebe125a5478f9b17c1c08f41fa140e7f921123c`.
+- **The code hash changes**: `b4cbd825e92bf4cb6846908b2f4df5441003b109008425225921e655b40a81de`.
 
 ## 0.8.0
 
