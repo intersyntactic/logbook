@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.2
+
+- Moves is_logbook_format to `^0.3.0`, so programs and tests that resolve
+  is_logbook beside is_logbook_client 0.10.0 or is_airlock_api 0.31.0 get
+  one version of it. Nothing the service does changes: 0.3.0 adds two kinds
+  (`driver-pool-serving`, `driver-pool-stopped`), `DriverPoolHeadedBody`
+  and two refusal words (`pool-body`, `not-pool-member`). This service sends
+  neither word and treats both kinds as plain kinds, which the sender table
+  alone allows. `entry.dart`, `Kind.parse` and `Kind.read` are unchanged.
+- **The code hash changes**, since it covers is_logbook_format's `lib/`:
+  `bbbd3e99245eab97726f87c695957dd864a8f4b46495e946a16e060de7c1e0dc`.
+
 ## 0.8.1
 
 - Moves is_logbook_format to `^0.2.3`, so a deployment can resolve the
