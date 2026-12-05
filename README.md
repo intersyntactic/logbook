@@ -324,6 +324,43 @@ is that trajectory's loop user, and it closes with the trajectory's mission:
     loop-launcher users-assigned-to-trajectory
     docking-station mission-ended trajectory-closed
 
+### Dispatch through the logbook
+
+The airlock's decisions and their outcomes follow stricter rules, which
+hold from a logbook's first entry. A deployment moving to these rules
+starts a fresh logbook: none of an older logbook's chains carry across.
+
+- `airlock-decision-on-action` is a root that attaches by itself, with no
+  `attaching:` line (a table that lists it there is refused). Its first body
+  line names the entry it decides on, usually a proposal; an `Allow` then
+  has `pool <name>` and `valid-until <ms>` lines, and a deny has neither
+  (is_logbook_format's `DecisionBody`). It joins that entry's trajectory.
+- One decision per entry: a second is `refused decided-again <entry>`, and
+  so is a decision on an entry of a decision chain, or one that names a
+  decision chain as previous (both answer with that chain's proposal). A
+  decision is known by its own body, so it stays one when the bytes of the
+  entry it decides on are lost. Resending the same bytes is still
+  `refused duplicate <id>`. A decision naming any other
+  previous is `refused decision-not-root`, and one whose body doesn't read
+  is `refused decision-body`.
+- An `Allow` needs a trajectory (`refused parent-unowned` otherwise) and is
+  refused once it is closed or its mission ended; a deny is accepted on any
+  entry and after close, since it dispatches nothing.
+- Until a take, only a user the table lets send decisions may extend a
+  decision's chain (`refused not-owner` otherwise), and closing never
+  freezes it, so the airlock can always end it with an outcome.
+- `outcome-of-proposed-action` extends a decision's chain and nothing else:
+  as a root, or after any other entry, it is `refused outcome-not-root`.
+- A decision is refused `hole <id>` while a hole comes after the entry it
+  decides on, since the hole may be a decision on it whose bytes were lost,
+  and while whose that entry's chain is waits on lost bytes.
+- A chain's owner is unread when its start is a hole, or it is an attached
+  chain whose parent's chain's owner is unread. Attaching to such a chain,
+  or extending it, is refused `hole <id>` naming the lost entry, never read
+  as unowned or as not a decision chain. A decision's own chain is the one
+  exception: its owner is the sender table's, not the trajectory's, so the
+  airlock can still end it. Sending the lost entry's bytes again lifts it.
+
 Who owns what is read back from the logbook on every start, so a restart
 refuses exactly what the service refused before it. Each attached chain is
 judged by the `attaching:` line of the table in force when it was added,
@@ -368,11 +405,12 @@ it. A reader sends one line:
   from where it stopped once it reads again.
   `<trajectory>` is the trajectory that owns the entry's chain, or `-` for
   none. A chain is a trajectory's when it starts at that trajectory's
-  `users-assigned-to-trajectory`, or at a root of an attaching kind whose
-  parent is on one. So a reader learns which trajectory an entry is on
-  without walking `previous` links, and needs only the kinds it uses. An
-  entry that names its trajectory only in its contents (an outcome, an
-  admission) has `-`. When the subscription is one the service records
+  `users-assigned-to-trajectory`, at a root of an attaching kind whose
+  parent is on one, or at an `airlock-decision-on-action` on an entry of
+  one. So a reader learns which trajectory an entry is on without walking
+  `previous` links, and needs only the kinds it uses: a decision and the
+  outcome after it carry the proposal's trajectory. An entry that names its
+  trajectory only in its contents (an admission) has `-`. When the subscription is one the service records
   (below) and the record cannot be written, it is answered `failed <why>`
   instead, and closed. It ends with
   `failed unreadable <entry> missing` or `corrupt` when an entry it is owed

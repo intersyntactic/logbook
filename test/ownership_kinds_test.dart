@@ -20,6 +20,7 @@ void main() {
         'users-assigned-uids',
         'mission-ended',
         'trajectory-closed',
+        'airlock-decision-on-action',
       ]);
     },
   );
@@ -36,8 +37,10 @@ void main() {
   // bin/ownership_kinds printing it, and a deploy would not see it.
   test('lib/ names an ownership kind only inside OwnershipKind', () {
     final named = RegExp(
-      r'(?<!\[)\bKind\.(usersAssignedToTrajectory|missionEnded|trajectoryClosed)\b'
-      r"|'(users-assigned-to-trajectory|users-assigned-uids|mission-ended|trajectory-closed)'",
+      r'(?<!\[)\bKind\.(usersAssignedToTrajectory|missionEnded|trajectoryClosed'
+      r'|airlockDecisionOnAction)\b'
+      r"|'(users-assigned-to-trajectory|users-assigned-uids|mission-ended|trajectory-closed"
+      r"|airlock-decision-on-action)'",
     );
     final outside = <String>[];
     var inside = 0;
