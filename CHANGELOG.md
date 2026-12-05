@@ -25,10 +25,19 @@
 - A reader's trajectory word for a decision, and for the outcomes after it,
   is the trajectory of the entry it decides on, not `-`.
 - Takes, the read allow-list and `not-yet` come in later parts.
-- Moves is_logbook_format to `^0.3.0`. It adds the driver-pool kinds,
-  `DriverPoolHeadedBody` and two refusal words; `entry.dart`, `Kind.parse`,
-  `Kind.read` and `DecisionBody` are unchanged.
 - **The code hash changes**: `5d9b89fcfe33cd16afbd58b0f41a3ead054b2e0989b5e962d8c194df73b2ad74`.
+
+## 0.8.2
+
+- Moves is_logbook_format to `^0.3.0`, so programs and tests that resolve
+  is_logbook beside is_logbook_client 0.10.0 or is_airlock_api 0.31.0 get
+  one version of it. Nothing the service does changes: 0.3.0 adds two kinds
+  (`driver-pool-serving`, `driver-pool-stopped`), `DriverPoolHeadedBody`
+  and two refusal words (`pool-body`, `not-pool-member`). This service sends
+  neither word and treats both kinds as plain kinds, which the sender table
+  alone allows. `entry.dart`, `Kind.parse` and `Kind.read` are unchanged.
+- **The code hash changes**, since it covers is_logbook_format's `lib/`:
+  `bbbd3e99245eab97726f87c695957dd864a8f4b46495e946a16e060de7c1e0dc`.
 
 ## 0.8.1
 
