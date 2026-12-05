@@ -21,7 +21,10 @@
   `decisionOnAction`, so `bin/ownership_kinds` prints two more kinds and a
   sender table listing either on an `attaching:` line is refused.
 - Takes, the read allow-list and `not-yet` come in later parts.
-- **The code hash changes**: `b4cbd825e92bf4cb6846908b2f4df5441003b109008425225921e655b40a81de`.
+- Moves is_logbook_format to `^0.3.0`. It adds the driver-pool kinds,
+  `DriverPoolHeadedBody` and two refusal words; `entry.dart`, `Kind.parse`,
+  `Kind.read` and `DecisionBody` are unchanged.
+- **The code hash changes**: `6bbd8e3a4aea645c03142a97a2c2f62c150e0b3b7eccbe507b39429f6696a5b8`.
 
 ## 0.8.1
 
