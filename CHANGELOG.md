@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.9.0
+
+- **Dispatch through the logbook, part 1: the decision chain.** An
+  `airlock-decision-on-action` is a root that attaches by itself to the
+  entry its body names (is_logbook_format's `DecisionBody`), joins that
+  entry's trajectory, and is its only decision (`refused decided-again
+  <entry>`), as is a decision on any entry of a decision chain. A decision
+  is known by its own body, so losing the bytes of the entry it decides on
+  never unregisters it. An `Allow` needs a trajectory and is refused after
+  close; a deny is accepted on any entry and after close.
+  Until a take, only a user the sender table lets send decisions extends a
+  decision's chain, and close never freezes it. `outcome-of-proposed-action`
+  extends a decision's chain and nothing else (`outcome-not-root` as a root
+  or after any other entry). A deny may decide on an entry on no chain. A
+  decision is refused `hole <id>` while a hole comes
+  after the entry it decides on, or starts that entry's chain.
+- **Breaking: these rules hold from a logbook's first entry.** A deployment
+  that moves to them starts a fresh logbook; an older logbook's decisions
+  and root outcomes would be refused if carried across.
+- **A chain whose owner is unread answers `hole <id>`.** Its start is a
+  hole, or it is an attached chain whose parent's chain's owner is unread.
+  Attaching to it, extending it, or naming it as a decision's previous is
+  refused `hole <id>` naming the lost entry; a decision's own chain is still
+  extended by its owner, the sender table's. Before,
+  an attached chain whose trajectory's bytes were lost read as unowned, so
+  any sender of its kind could extend it, and an attached root on it was
+  `parent-unowned`. New refusals: `decided-again <id>`,
+  `decision-body`, `decision-not-root`, `outcome-not-root`.
+- **Breaking:** `OwnershipKind` gains `decisionOnAction`, so
+  `bin/ownership_kinds` prints one more kind and a sender table listing it
+  on an `attaching:` line is refused.
+- A reader's trajectory word for a decision, and for the outcomes after it,
+  is the trajectory of the entry it decides on, not `-`.
+- Takes, the read allow-list and `not-yet` come in later parts.
+- **The code hash changes**: `06ba705d2874dc0640ff6060181c5a0ec466109aba1194f470334d48dcab2ed1`.
+
 ## 0.8.2
 
 - Moves is_logbook_format to `^0.3.0`, so programs and tests that resolve

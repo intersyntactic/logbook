@@ -1437,6 +1437,20 @@ void main() {
         service = await start(senders);
       }
 
+      test('at a chain\'s start keeps an attached root waiting for its '
+          'bytes', () async {
+        final a = ok(
+          await send(socket, usersAssigned(trajectory1, mission1, me, '9001')),
+        );
+        final t = ok(await send(socket, 'turn\n$a\nt'));
+        objectOf(a).deleteSync();
+        await restart();
+        expect(
+          await send(socket, 'reply-chunk\n-\n$t\nchunk'),
+          'refused hole $a',
+        );
+      });
+
       test('does not reopen what the entries after it closed', () async {
         final mine = ok(
           await send(socket, usersAssigned(trajectory1, mission1, me, '9001')),
@@ -2363,6 +2377,8 @@ void main() {
         '$me -\n',
         '$me\n',
         'no-such-user-here turn\n',
+        // Looked up as a name, never read as an option to `id`.
+        '-r turn\n',
       ]) {
         expect(
           () => SenderTable.parse(bytesOf(bad)),
@@ -2424,6 +2440,331 @@ void main() {
           reason: bad,
         );
       }
+    });
+  });
+
+  group('dispatch through the logbook', () {
+    const loop = 5001, airlock = 5002, driver = 5003;
+    const table =
+        '$loop users-assigned-to-trajectory proposed turn reply-chunk\n'
+        '$airlock airlock-decision-on-action '
+        'outcome-of-proposed-action mission-ended trajectory-closed\n'
+        '$driver outcome-of-proposed-action\n'
+        'attaching: reply-chunk\n';
+    final trajectory = 'a1' * 32, mission = 'b1' * 32;
+
+    /// The user on the other end of the next socket.
+    var user = loop;
+
+    Future<String> sendAs(int as, String request) {
+      user = as;
+      return send(socket, request);
+    }
+
+    String ok(String answer) {
+      expect(answer, startsWith('ok '));
+      return answer.substring('ok '.length);
+    }
+
+    Future<void> restart() async {
+      await service.close();
+      service = await LogbookService.start(
+        Logbook.open(dir)!,
+        SenderTable.parse(bytesOf(table)),
+        socket,
+        uidOf: (name) => UserId.parse(int.parse(name)),
+        socketUserReader: SocketUserReader(
+          kernel: Kernel.linux,
+          readOption: (_, _) =>
+              Uint8List(12)
+                ..buffer.asByteData().setUint32(4, user, Endian.host),
+          overflowUid: () => 65534,
+        ),
+      );
+    }
+
+    /// A proposal on a fresh trajectory of the loop's.
+    Future<String> propose({String id = '', String m = ''}) async {
+      final assigned = ok(
+        await sendAs(
+          loop,
+          'users-assigned-to-trajectory\n-\n'
+          '{"trajectory":"${id.isEmpty ? trajectory : id}",'
+          '"mission":"${m.isEmpty ? mission : m}",'
+          '"loopUser":"$loop","suit":"5004"}',
+        ),
+      );
+      return ok(await sendAs(loop, 'proposed\n$assigned\nfetch a page'));
+    }
+
+    String allow(String on) =>
+        'airlock-decision-on-action\n-\n$on\npool web\n'
+        'valid-until 1764900000000\nallowed';
+    String deny(String on) => 'airlock-decision-on-action\n-\n$on\ndenied';
+    String outcome(String after, String what) =>
+        'outcome-of-proposed-action\n$after\n$what';
+
+    Future<String> closeTrajectory(String id) => sendAs(
+      airlock,
+      'trajectory-closed\n-\n{"event":"${'e0' * 32}","by":"rules",'
+      '"trajectory":"$id","mission":"$mission","reading":{}}',
+    );
+
+    setUp(() async {
+      user = loop;
+      await restart();
+    });
+
+    test('a decision attaches to its proposal, once', () async {
+      final p = await propose();
+      final d = ok(await sendAs(airlock, allow(p)));
+      expect(await sendAs(airlock, deny(p)), 'refused decided-again $p');
+      expect(await sendAs(airlock, allow(p)), 'refused duplicate $d');
+      // A decision on the decision chain is a second decision on p.
+      expect(
+        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$d\n')),
+        'refused decided-again $p',
+      );
+    });
+
+    test('a decision on an entry of a decision chain is a second decision on '
+        'its proposal', () async {
+      final p = await propose();
+      final d = ok(await sendAs(airlock, allow(p)));
+      expect(await sendAs(airlock, deny(d)), 'refused decided-again $p');
+      final o = ok(await sendAs(airlock, outcome(d, 'nothing ran')));
+      expect(await sendAs(airlock, allow(o)), 'refused decided-again $p');
+    });
+
+    test('a decision stays registered when the bytes of its trajectory are '
+        'lost', () async {
+      final assigned = ok(
+        await sendAs(
+          loop,
+          'users-assigned-to-trajectory\n-\n'
+          '{"trajectory":"$trajectory","mission":"$mission",'
+          '"loopUser":"$loop","suit":"5004"}',
+        ),
+      );
+      final p = ok(await sendAs(loop, 'proposed\n$assigned\nfetch a page'));
+      final d = ok(await sendAs(airlock, allow(p)));
+      for (final lost in [assigned, p]) {
+        File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
+            .deleteSync();
+        await restart();
+        expect(
+          await sendAs(driver, outcome(d, 'ran it')),
+          'refused not-owner',
+          reason: 'lost $lost',
+        );
+        expect(
+          await sendAs(airlock, '${deny(p)} again'),
+          'refused decided-again $p',
+          reason: 'lost $lost',
+        );
+      }
+    });
+
+    /// Deletes the bytes of entry [id], so a restart reads it as a hole.
+    void lose(String id) =>
+        File('${dir.path}/objects/${id.substring(0, 2)}/${id.substring(2)}')
+            .deleteSync();
+
+    test('a lost decision still holds its proposal and its chain', () async {
+      final p = await propose();
+      final d = ok(await sendAs(airlock, allow(p)));
+      lose(d);
+      await restart();
+      expect(await sendAs(airlock, '${deny(p)} again'), 'refused hole $d');
+      expect(await sendAs(driver, outcome(d, 'ran it')), 'refused hole $d');
+      // Naming it as previous waits on its bytes too: whether it was a
+      // decision is in them.
+      expect(
+        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$d\n')),
+        'refused hole $d',
+      );
+    });
+
+    test('an attached chain whose trajectory is lost answers hole, never as '
+        'unowned', () async {
+      final assigned = ok(
+        await sendAs(
+          loop,
+          'users-assigned-to-trajectory\n-\n'
+          '{"trajectory":"$trajectory","mission":"$mission",'
+          '"loopUser":"$loop","suit":"5004"}',
+        ),
+      );
+      final r = ok(await sendAs(loop, 'reply-chunk\n-\n$assigned\nchunk 1'));
+      lose(assigned);
+      await restart();
+      // Read as unowned, any sender of reply-chunk could extend it.
+      expect(
+        await sendAs(loop, 'reply-chunk\n$r\nchunk 2'),
+        'refused hole $assigned',
+      );
+      expect(
+        await sendAs(loop, 'reply-chunk\n-\n$r\nchunk on it'),
+        'refused hole $assigned',
+      );
+      expect(await sendAs(airlock, deny(r)), 'refused hole $assigned');
+    });
+
+    test('a decision on an entry whose trajectory is lost waits for its '
+        'bytes', () async {
+      final assigned = ok(
+        await sendAs(
+          loop,
+          'users-assigned-to-trajectory\n-\n'
+          '{"trajectory":"$trajectory","mission":"$mission",'
+          '"loopUser":"$loop","suit":"5004"}',
+        ),
+      );
+      final p = ok(await sendAs(loop, 'proposed\n$assigned\nfetch a page'));
+      lose(assigned);
+      await restart();
+      expect(await sendAs(airlock, allow(p)), 'refused hole $assigned');
+    });
+
+    test('a deny attaches to an entry of any kind', () async {
+      final p = await propose();
+      final turn = ok(await sendAs(loop, 'turn\n$p\nnot a proposal'));
+      ok(await sendAs(airlock, deny(turn)));
+      expect(
+        await sendAs(airlock, '${deny(turn)} again'),
+        'refused decided-again $turn',
+      );
+    });
+
+    test('a decision is refused what an attached root is', () async {
+      final unowned = ok(await sendAs(loop, 'turn\n-\nloose'));
+      expect(await sendAs(airlock, allow(unowned)), 'refused parent-unowned');
+      // A deny dispatches nothing, so an entry no trajectory owns takes one.
+      ok(await sendAs(airlock, deny(unowned)));
+      final unknown = 'c0' * 32;
+      expect(await sendAs(airlock, allow(unknown)), 'refused unknown $unknown');
+      for (final bad in [
+        'airlock-decision-on-action\n-\nno parent',
+        'airlock-decision-on-action\n-\n',
+        'airlock-decision-on-action\n-\n$unknown\npool web\nallowed',
+        'airlock-decision-on-action\n-\n$unknown\npool w b\nvalid-until 1\n',
+        'airlock-decision-on-action\n-\n$unknown\npool web\nvalid-until -1\n',
+      ]) {
+        expect(
+          await sendAs(airlock, bad),
+          'refused decision-body',
+          reason: bad,
+        );
+      }
+    });
+
+    test('a decision names no previous outside a decision chain', () async {
+      final p = await propose();
+      final c = ok(await closeTrajectory('a9' * 32));
+      expect(
+        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$c\n')),
+        'refused decision-not-root',
+      );
+    });
+
+    test('an outcome is never a root, and extends only a decision', () async {
+      expect(
+        await sendAs(airlock, outcome('-', 'root outcome')),
+        'refused outcome-not-root',
+      );
+      expect(
+        await sendAs(driver, outcome('-', 'root outcome')),
+        'refused outcome-not-root',
+      );
+      final p = await propose();
+      final loose = ok(await sendAs(loop, 'turn\n-\nloose'));
+      expect(
+        await sendAs(driver, outcome(loose, 'ran it')),
+        'refused outcome-not-root',
+      );
+      expect(
+        await sendAs(airlock, outcome(p, 'ran it')),
+        'refused outcome-not-root',
+      );
+    });
+
+    test(
+      'a deny attaches to an entry on no chain; an Allow does not',
+      () async {
+        // Not through the service, which refuses a request with no header.
+        service.logbook.add(bytesOf('no header'));
+        final plain = ObjectId.of(bytesOf('no header')).hex;
+        await restart();
+        expect(await sendAs(airlock, allow(plain)), 'refused parent-unowned');
+        ok(await sendAs(airlock, deny(plain)));
+        expect(
+          await sendAs(airlock, '${deny(plain)} again'),
+          'refused decided-again $plain',
+        );
+      },
+    );
+
+    test('only a user that may send decisions extends a decision', () async {
+      final p = await propose();
+      final d = ok(await sendAs(airlock, allow(p)));
+      expect(await sendAs(driver, outcome(d, 'ran it')), 'refused not-owner');
+      ok(await sendAs(airlock, outcome(d, 'nothing ran: expired')));
+    });
+
+    test('close refuses an Allow, but not a deny or the airlock\'s '
+        'ending', () async {
+      final p1 = await propose();
+      final d = ok(await sendAs(airlock, allow(p1)));
+      final p2 = ok(await sendAs(loop, 'proposed\n$p1\nanother'));
+      final p3 = ok(await sendAs(loop, 'proposed\n$p2\na third'));
+      ok(await closeTrajectory(trajectory));
+      expect(
+        await sendAs(airlock, allow(p2)),
+        'refused trajectory-closed $trajectory',
+      );
+      ok(await sendAs(airlock, deny(p3)));
+      ok(await sendAs(airlock, outcome(d, 'nothing ran: closed')));
+    });
+
+    test('a decision is refused while a hole may be one on its '
+        'proposal', () async {
+      final p = await propose();
+      final lost = ok(await sendAs(loop, 'turn\n-\nlost later'));
+      File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
+          .deleteSync();
+      await restart();
+      expect(await sendAs(airlock, deny(p)), 'refused hole $lost');
+      // Before any final word: on a loose entry too.
+      final loose = ok(await sendAs(loop, 'turn\n-\nloose'));
+      final early = ok(await sendAs(loop, 'turn\n-\nearly'));
+      final lostAfter = ok(await sendAs(loop, 'turn\n-\nlost after'));
+      lose(lostAfter);
+      await restart();
+      expect(await sendAs(airlock, allow(loose)), 'refused hole $lostAfter');
+      expect(await sendAs(airlock, deny(early)), 'refused hole $lostAfter');
+    });
+
+    test('a restart refuses exactly what the live service did', () async {
+      final p = await propose();
+      final d = ok(await sendAs(airlock, allow(p)));
+      ok(await closeTrajectory(trajectory));
+      await restart();
+      expect(await sendAs(airlock, deny(p)), 'refused decided-again $p');
+      expect(await sendAs(driver, outcome(d, 'ran it')), 'refused not-owner');
+      expect(
+        await sendAs(airlock, outcome('-', 'root')),
+        'refused outcome-not-root',
+      );
+      ok(await sendAs(airlock, outcome(d, 'nothing ran: closed')));
+    });
+
+    test('a table cannot list a decision as attaching', () {
+      expect(
+        () => SenderTable.parse(
+          bytesOf('attaching: airlock-decision-on-action\n'),
+        ),
+        throwsFormatException,
+      );
     });
   });
 }
