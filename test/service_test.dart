@@ -2626,6 +2626,49 @@ void main() {
       expect(await sendAs(airlock, allow(p)), 'refused hole $assigned');
     });
 
+    test(
+      "a chain attached to a decision is its proposal's trajectory's",
+      () async {
+        final p = await propose();
+        final d = ok(await sendAs(airlock, allow(p)));
+        ok(await sendAs(loop, 'reply-chunk\n-\n$d\nchunk 1'));
+        ok(await closeTrajectory(trajectory));
+        expect(
+          await sendAs(loop, 'reply-chunk\n-\n$d\nchunk 2'),
+          'refused trajectory-closed $trajectory',
+        );
+        // A deny on an entry on no chain joins no trajectory.
+        service.logbook.add(bytesOf('no header'));
+        final plain = ObjectId.of(bytesOf('no header')).hex;
+        await restart();
+        final denied = ok(await sendAs(airlock, deny(plain)));
+        expect(
+          await sendAs(loop, 'reply-chunk\n-\n$denied\nchunk'),
+          'refused parent-unowned',
+        );
+      },
+    );
+
+    test('a chain attached to a decision whose trajectory is lost answers '
+        'hole', () async {
+      final assigned = ok(
+        await sendAs(
+          loop,
+          'users-assigned-to-trajectory\n-\n'
+          '{"trajectory":"$trajectory","mission":"$mission",'
+          '"loopUser":"$loop","suit":"5004"}',
+        ),
+      );
+      final p = ok(await sendAs(loop, 'proposed\n$assigned\nfetch a page'));
+      final d = ok(await sendAs(airlock, allow(p)));
+      lose(assigned);
+      await restart();
+      expect(
+        await sendAs(loop, 'reply-chunk\n-\n$d\nchunk'),
+        'refused hole $assigned',
+      );
+    });
+
     test('a deny attaches to an entry of any kind', () async {
       final p = await propose();
       final turn = ok(await sendAs(loop, 'turn\n$p\nnot a proposal'));
