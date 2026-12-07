@@ -1077,12 +1077,12 @@ final class LogbookService {
         // Who may extend it, and whether it is a decision chain, waits on
         // bytes that are lost.
         _OwnerUnread(:final hole) => RefusedHole(hole),
-        // Whatever the table says: the service writes these chains alone.
-        _ServiceChain() => const RefusedWithoutDetail(.notOwner),
         _ when decides => const RefusedWithoutDetail(.decisionNotRoot),
         // An outcome extends a decision's chain, through its owner, or
         // nothing.
         _ when outcome => const RefusedWithoutDetail(.outcomeNotRoot),
+        // Whatever the table says: the service writes these chains alone.
+        _ServiceChain() => const RefusedWithoutDetail(.notOwner),
         _OwnedByTrajectory(:final trajectory) => _owned(user, trajectory),
         // Only what an `extends:` line allows: the previous entry is on a
         // chain whose start is no hole, so the logbook holds its header.

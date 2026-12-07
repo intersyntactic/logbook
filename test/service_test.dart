@@ -2921,6 +2921,18 @@ void main() {
         await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$c\n')),
         'refused decision-not-root',
       );
+      // On the service's own chain too: the dispatch rule answers first.
+      final at = [for (var i = count(); i > 0; i--) i]
+          .firstWhere((i) => object(i).startsWith('started\n'));
+      final started = ObjectId.of(bytesOf(object(at))).hex;
+      expect(
+        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$started\n')),
+        'refused decision-not-root',
+      );
+      expect(
+        await sendAs(airlock, outcome(started, 'ran it')),
+        'refused outcome-not-root',
+      );
     });
 
     test('an outcome is never a root, and extends only a decision', () async {

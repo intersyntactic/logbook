@@ -373,8 +373,11 @@ program's set-up marker:
     once: docking-station-set-up whatsapp-translator-started
 
 The same bytes again are refused `duplicate <id>`, as always. Other bytes
-of that kind are refused `once-kind-again <first>`, naming the one it
-holds, so a writer can tell "mine is in" from "another is". While any entry
+of that kind, sent where the sender may write, are refused
+`once-kind-again <first>`, naming the one it holds, so a writer can tell
+"mine is in" from "another is". Where the sender may not write (a previous
+it may not follow, a chain it doesn't own), that refusal comes first, so
+the first entry's id is told only to a sender that could have written it. While any entry
 in the logbook is a hole, a `once:` kind with no entry yet is refused
 `hole <id>`: the hole's kind is in its lost bytes, so it may be the first.
 Sending the hole's bytes again opens it.
