@@ -3264,6 +3264,30 @@ void main() {
         expect(await getsAs(web, onFiles), isFalse);
       });
 
+      test('ending the mission ends the driver-reads: grant', () async {
+        ok(await sendAs(airlock, allow(proposal, 'web')));
+        expect(await getsAs(web, request), isTrue);
+        await service.close();
+        service = await LogbookService.start(
+          Logbook.open(dir)!,
+          SenderTable.parse(
+            bytesOf(table.replaceFirst('trajectory-closed', 'mission-ended')),
+          ),
+          socket,
+          readSocket: readSocket,
+          uidOf: (name) => UserId.parse(int.parse(name)),
+          socketUserReader: SocketUserReader(
+            kernel: Kernel.linux,
+            readOption: (_, _) =>
+                Uint8List(12)
+                  ..buffer.asByteData().setUint32(4, user, Endian.host),
+            overflowUid: () => 65534,
+          ),
+        );
+        ok(await sendAs(airlock, 'mission-ended\n-\n{"mission":"$mission"}'));
+        expect(await getsAs(web, request), isFalse);
+      });
+
       test('an Allow to another driver opens no driver-reads: grant', () async {
         ok(await sendAs(airlock, allow(proposal, 'files')));
         expect(await getsAs(web, request), isFalse);
@@ -3307,6 +3331,8 @@ void main() {
           'outcome-of-proposed-action',
           'users-assigned-uids',
           'started',
+          'mission-ended',
+          'trajectory-closed',
         ])
           'driver: web 5003=a.service\ndriver-reads: web $kind\n',
       ]) {

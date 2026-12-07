@@ -123,7 +123,7 @@ enum OwnershipKind {
 ///
 /// A line `reads: <user> <kinds>` lets that user read every entry of those
 /// kinds on the read socket; `*` alone is every kind, including entries with
-/// no header. A user no `reads:` line names reads nothing.
+/// no header. A user no `reads:` or `driver:` line names reads nothing.
 ///
 /// A line `one-user: <user>` is for a box one person runs as one user: every
 /// trajectory's loop user and suit must be that user, and those
@@ -376,8 +376,12 @@ final class SenderTable {
             throw FormatException('line ${n + 1}: $word is not a kind');
           }
           // A decision chain is read by the driver it names, never by
-          // trajectory, so no line may widen it to another driver's.
-          if (_placedByService(kind) || kind == Kind.take) {
+          // trajectory, so no line may widen it to another driver's. An
+          // ownership kind's entries are on no trajectory's chain, so a
+          // line naming one could never grant anything.
+          if (_placedByService(kind) ||
+              OwnershipKind.of(kind) != null ||
+              kind == Kind.take) {
             throw FormatException('line ${n + 1}: $word cannot be listed');
           }
           (driverReads[driver] ??= {}).add(kind);

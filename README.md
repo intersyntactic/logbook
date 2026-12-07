@@ -433,8 +433,10 @@ A `driver:` line names a driver's users and the systemd unit each runs in:
 
 A user serves one driver, in one unit, and a unit runs one user, so a
 table that names a user or a unit twice is refused. A unit is letters,
-digits and `:_.@-` ending `.service`; a template's unit names its instance. Several lines for one driver add up. The unit is read but not
-yet checked: that comes with takes.
+digits and `:_.@-`, not starting with `-`, ending `.service`; a
+template's unit names its instance. Several lines for one driver add up.
+The logbook doesn't yet check that a sender runs in its unit: that comes
+with takes.
 
 - A `driver-process-serving` or `driver-process-stopped` whose body has no
   whole `driver <name>` first line is refused `driver-line`. One from a
@@ -460,7 +462,8 @@ yet checked: that comes with takes.
   subscription that had already passed them could never send them, and a
   subscription for those kinds is refused `not-granted`. A line may not
   name `take` or a kind the service places, whose chains are read by
-  driver alone, nor a driver no `driver:` line names.
+  driver alone, nor a kind that closes or assigns a trajectory, which is on
+  no trajectory's chain, nor a driver no `driver:` line names.
 
 The table changes only when the service restarts, and a restart ends every
 subscription, so a user taken off a `driver:` line reads nothing more.
