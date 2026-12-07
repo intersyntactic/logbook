@@ -137,7 +137,7 @@ enum OwnershipKind {
 /// one of `<previous kinds>`; `-` among them lets it be a root too. Such a
 /// chain takes nothing a line does not allow, so every kind that extends
 /// one needs a line. A kind no line names on the left may be a root freely:
-/// `driver-pool-serving`, `driver-pool-stopped` and
+/// `driver-process-serving`, `driver-process-stopped` and
 /// `driver-version-expected`, say, are roots, and a line naming one of them
 /// without `-` would refuse every one. Chains a trajectory owns, attached
 /// chains (an attaching root included) and decisions' chains keep their own
@@ -145,7 +145,7 @@ enum OwnershipKind {
 /// may not be named on either side.
 ///
 /// A line `once: <kinds>` lets the logbook hold one entry of each of those
-/// kinds: a second, with other bytes, is refused `once-kind-again <first>`.
+/// kinds: a second, with other bytes, is refused `once-kind-again`.
 final class SenderTable {
   SenderTable._(
     this.bytes,
@@ -370,7 +370,7 @@ final class SenderTable {
   WriteRefusal? refuseFollowing(Kind kind, Kind previous) =>
       _mayFollow[kind]?.previous.contains(previous) ?? false
       ? null
-      : RefusedKindMayNotFollow(previous);
+      : const RefusedWithoutDetail(.kindMayNotFollow);
 
   /// Why an entry of [kind] may not be a root: an `extends:` line names it
   /// without `-`. Null when no line names it, or one says `-`.
@@ -550,8 +550,8 @@ final class LogbookService {
   /// Each decided entry's decision.
   final _decisionOn = <ObjectId, ObjectId>{};
 
-  /// The first entry of each kind the logbook holds, for `once:`.
-  final _firstOf = <Kind, ObjectId>{};
+  /// Every kind the logbook holds an entry of, for `once:`.
+  final _kindsHeld = <Kind>{};
 
   /// Users looked up since the chains were last read back.
   final _uids = <String, UserId?>{};
@@ -705,7 +705,7 @@ final class LogbookService {
     _closedTrajectories.clear();
     _attaching = {};
     _decisionOn.clear();
-    _firstOf.clear();
+    _kindsHeld.clear();
     _uids.clear();
     final entries = File('${logbook.dir.path}/entries');
     if (!entries.existsSync()) return;
@@ -834,7 +834,7 @@ final class LogbookService {
   void _index(ObjectId entry, _Header header) {
     _at[entry] = _order.length;
     _order.add(_Indexed(entry, header));
-    _firstOf.putIfAbsent(header.kind, () => entry);
+    _kindsHeld.add(header.kind);
   }
 
   /// The kind of [entry], which the logbook holds with a header.
@@ -1241,7 +1241,9 @@ final class LogbookService {
       return refusal;
     }
     if (_senders.once(kind)) {
-      if (_firstOf[kind] case final first?) return RefusedOnceKindAgain(first);
+      if (_kindsHeld.contains(kind)) {
+        return const RefusedWithoutDetail(.onceKindAgain);
+      }
       // A hole's kind is in its lost bytes: it may be the first.
       if (_holes.firstOrNull case final hole?) return RefusedHole(hole);
     }

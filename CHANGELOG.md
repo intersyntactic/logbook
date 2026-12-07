@@ -4,7 +4,7 @@
 
 - **Breaking: `extends: <kind> <previous kinds>`, refused by default.** An
   entry naming a previous entry on a chain no trajectory owns is refused
-  `kind-may-not-follow <previous kind>` unless a line lets its kind follow
+  `kind-may-not-follow` unless a line lets its kind follow
   that entry's kind. A kind with no line may not extend such a chain at all,
   so every kind that does, the docking station's closing kinds among them,
   needs a line; the service's own `started` chain is closed the same way.
@@ -13,7 +13,7 @@
   be a root freely. Several lines for a kind add up. Chains a trajectory
   owns, attached chains and decisions' chains are unchanged.
 - **`once: <kinds>`.** The logbook holds one entry of each: other bytes of
-  the kind are refused `once-kind-again <first>`. While any entry is a hole,
+  the kind are refused `once-kind-again`. While any entry is a hole,
   a `once:` kind with no entry yet is refused `hole <id>`, since the hole may
   be its first.
 - A table naming `users-assigned-to-trajectory`, `users-assigned-uids`,
@@ -36,10 +36,12 @@
 - Who owns a chain is one sealed type instead of three maps, and every
   write answer is built as is_logbook_format's `WriteAnswer`; no answer
   changed.
-- **Breaking:** is_logbook_format ^0.4.0, where `driver-release-expected`
-  is `driver-version-expected`, `wrong-release` is `wrong-version`, and the
-  dispatch marker kind is gone.
-- **The code hash changes**: `2821678dcab7bd3adf5303f27ddf3532a35fce2fb2f2fed53451dbb95b35438f`.
+- **Breaking:** is_logbook_format ^0.5.0, where `driver-release-expected`
+  is `driver-version-expected`, `wrong-release` is `wrong-version`, the
+  dispatch marker kind is gone, `driver-pool-serving`/`-stopped` are
+  `driver-process-serving`/`-stopped`, and an allowing decision's body
+  names its driver on a `driver <name>` line (was `pool <name>`).
+- **The code hash changes**: `6742ebd0105614619a2663768c81afd3d421dc0850d9993f3a79c4b3fce77636`.
 
 ## 0.9.0
 

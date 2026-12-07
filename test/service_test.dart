@@ -2409,13 +2409,13 @@ void main() {
         // Another source's translator cannot take the event's tip.
         expect(
           await send(socket, 'teams-translated\n$e\nsquat'),
-          'refused kind-may-not-follow whatsapp-event',
+          'refused kind-may-not-follow',
         );
         final a1 = ok(await send(socket, 'whatsapp-translated\n$e\nhello'));
         // An answer is the last word: no line lets anything follow it.
         expect(
           await send(socket, 'whatsapp-translated\n$a1\nagain'),
-          'refused kind-may-not-follow whatsapp-translated',
+          'refused kind-may-not-follow',
         );
         // A second answer to the event, other bytes: not its tip any more.
         expect(
@@ -2510,12 +2510,12 @@ void main() {
       );
       expect(
         await send(socket, 'docking-station-set-up\n-\nv2'),
-        'refused once-kind-again $first',
+        'refused once-kind-again',
       );
       await restart('once: docking-station-set-up\n');
       expect(
         await send(socket, 'docking-station-set-up\n-\nv2'),
-        'refused once-kind-again $first',
+        'refused once-kind-again',
       );
     });
 
@@ -2533,14 +2533,14 @@ void main() {
       // Another kind is not held up.
       ok(await send(socket, 'whatsapp-event\n-\nhi'));
       expect(await send(socket, lostBytes), 'ok $hole');
-      final first = ok(await send(socket, 'docking-station-set-up\n-\nv1'));
+      ok(await send(socket, 'docking-station-set-up\n-\nv1'));
       // A known first answers before any later hole.
       final later = ok(await send(socket, 'turn\n-\nlater'));
       lose(later);
       await restart('once: docking-station-set-up\n');
       expect(
         await send(socket, 'docking-station-set-up\n-\nv2'),
-        'refused once-kind-again $first',
+        'refused once-kind-again',
       );
     });
 
@@ -2711,7 +2711,7 @@ void main() {
     }
 
     String allow(String on) =>
-        'airlock-decision-on-action\n-\n$on\npool web\n'
+        'airlock-decision-on-action\n-\n$on\ndriver web\n'
         'valid-until 1764900000000\nallowed';
     String deny(String on) => 'airlock-decision-on-action\n-\n$on\ndenied';
     String outcome(String after, String what) =>
@@ -2902,9 +2902,9 @@ void main() {
       for (final bad in [
         'airlock-decision-on-action\n-\nno parent',
         'airlock-decision-on-action\n-\n',
-        'airlock-decision-on-action\n-\n$unknown\npool web\nallowed',
-        'airlock-decision-on-action\n-\n$unknown\npool w b\nvalid-until 1\n',
-        'airlock-decision-on-action\n-\n$unknown\npool web\nvalid-until -1\n',
+        'airlock-decision-on-action\n-\n$unknown\ndriver web\nallowed',
+        'airlock-decision-on-action\n-\n$unknown\ndriver w b\nvalid-until 1\n',
+        'airlock-decision-on-action\n-\n$unknown\ndriver web\nvalid-until -1\n',
       ]) {
         expect(
           await sendAs(airlock, bad),

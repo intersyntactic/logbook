@@ -339,7 +339,7 @@ WhatsApp translator's answer would then be refused `not-tip`. An
     extends: mission-ended - docking-station-set-up mission-ended trajectory-closed
 
 An entry that names a previous entry on a chain no trajectory owns is
-refused `kind-may-not-follow <previous kind>` unless a line lets its kind
+refused `kind-may-not-follow` unless a line lets its kind
 follow that entry's kind. That holds for every kind: one no line names may
 not extend such a chain at all, so every kind that does needs a line. The
 check is on the entry named as previous, never the chain's first entry, so
@@ -353,7 +353,7 @@ sender, whatever the table says: naming one as previous is refused
 `-` among the kinds lets the kind be a root too. A kind a line names
 without `-` is refused `kind-may-not-be-root` as a root, so an answer with
 no event is refused. **A kind no line names may be a root freely.**
-`driver-pool-serving`, `driver-pool-stopped` and `driver-version-expected`
+`driver-process-serving`, `driver-process-stopped` and `driver-version-expected`
 are roots, so a line naming one of them without `-` would refuse every one.
 Several lines for one kind add up.
 
@@ -374,10 +374,10 @@ program's set-up marker:
 
 The same bytes again are refused `duplicate <id>`, as always. Other bytes
 of that kind, sent where the sender may write, are refused
-`once-kind-again <first>`, naming the one it holds, so a writer can tell
-"mine is in" from "another is". Where the sender may not write (a previous
-it may not follow, a chain it doesn't own), that refusal comes first, so
-the first entry's id is told only to a sender that could have written it. While any entry
+`once-kind-again`, so a writer can tell "mine is in" (`duplicate`) from
+"another is". Neither refusal names the kind of an entry the sender may
+not read. Where the sender may not write (a previous it may not follow, a
+chain it doesn't own), that refusal comes first. While any entry
 in the logbook is a hole, a `once:` kind with no entry yet is refused
 `hole <id>`: the hole's kind is in its lost bytes, so it may be the first.
 Sending the hole's bytes again opens it.
@@ -394,7 +394,7 @@ starts a fresh logbook: none of an older logbook's chains carry across.
 - `airlock-decision-on-action` is a root that attaches by itself, with no
   `attaching:` line (a table that lists it there is refused). Its first body
   line names the entry it decides on, usually a proposal; an `Allow` then
-  has `pool <name>` and `valid-until <ms>` lines, and a deny has neither
+  has `driver <name>` and `valid-until <ms>` lines, and a deny has neither
   (is_logbook_format's `DecisionBody`). It joins that entry's trajectory.
 - One decision per entry: a second is `refused decided-again <entry>`, and
   so is a decision on an entry of a decision chain, or one that names a
