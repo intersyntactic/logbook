@@ -2483,13 +2483,20 @@ void main() {
     );
 
     test(
-      "the service's own started chain takes only what a line allows",
+      "no sender extends the service's own started chain, whatever the table",
       () async {
-        await restart('');
+        // A table that lets a turn follow anything it may name.
+        await restart('extends: turn - turn whatsapp-event\n');
         final started = ObjectId.of(bytesOf(object(count()))).hex;
         expect(
           await send(socket, 'turn\n$started\nsquat'),
-          'refused kind-may-not-follow started',
+          'refused not-owner',
+        );
+        // Read back after a restart, it is still the service's.
+        await restart('extends: turn - turn whatsapp-event\n');
+        expect(
+          await send(socket, 'turn\n$started\nsquat'),
+          'refused not-owner',
         );
       },
     );

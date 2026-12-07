@@ -193,11 +193,16 @@ final class SenderTable {
     OwnershipKind.usersAssignedUids ||
     OwnershipKind.decisionOnAction => true,
     OwnershipKind.missionEnded || OwnershipKind.trajectoryClosed => false,
-    null =>
-      kind == Kind.outcomeOfProposedAction ||
-          kind == ReadRecord.acceptedKind ||
-          kind == ReadRecord.refusedKind,
+    null => kind == Kind.outcomeOfProposedAction || writtenByService(kind),
   };
+
+  /// Whether the service writes every entry of [kind] itself, on a chain no
+  /// sender may extend.
+  static bool writtenByService(Kind kind) =>
+      kind == Kind.started ||
+      OwnershipKind.of(kind) == OwnershipKind.usersAssignedUids ||
+      kind == ReadRecord.acceptedKind ||
+      kind == ReadRecord.refusedKind;
 
   /// [bytes] as a table. Throws a [FormatException] naming the line when a
   /// line has no kinds, a kind is not one [Kind.parse] takes, an attaching
@@ -286,9 +291,7 @@ final class SenderTable {
           if (before == null) {
             throw FormatException('line ${n + 1}: $word is not a kind');
           }
-          // The service writes each `started` after the last whether or not
-          // it is still the tip, so nothing else may follow one.
-          if (before == Kind.started || _placedByService(before)) {
+          if (_placedByService(before)) {
             throw FormatException('line ${n + 1}: $word cannot be listed');
           }
           previous.add(before);
@@ -870,6 +873,9 @@ final class LogbookService {
     final kind = header.kind;
     if (_close(kind, body)) return;
     final ownership = OwnershipKind.of(kind);
+    if (header.previous == null && SenderTable.writtenByService(kind)) {
+      _ownerOf[entry] = const _ServiceChain();
+    }
     if (kind == Kind.started) {
       _attaching = SenderTable.attachingIn(body);
       _lastStarted = entry;
@@ -924,6 +930,7 @@ final class LogbookService {
   _TrajectoryOwner _trajectoryOwnerAt(ObjectId? start) =>
       switch (_ownerAt(start)) {
         _DecisionChain(:final trajectoryOwner) => trajectoryOwner,
+        _ServiceChain() => const _NoTrajectory(),
         final _TrajectoryOwner owner => owner,
       };
 
@@ -1003,7 +1010,7 @@ final class LogbookService {
       // Whether a trajectory owns the chain waits on bytes that are lost.
       case _OwnerUnread(:final hole):
         return RefusedHole(hole);
-      case _NoTrajectory() || _OwnedByTrajectory():
+      case _NoTrajectory() || _OwnedByTrajectory() || _ServiceChain():
     }
     // Before any final word: a later hole may be a decision on it.
     final at = _position[proposal]!;
@@ -1070,6 +1077,8 @@ final class LogbookService {
         // Who may extend it, and whether it is a decision chain, waits on
         // bytes that are lost.
         _OwnerUnread(:final hole) => RefusedHole(hole),
+        // Whatever the table says: the service writes these chains alone.
+        _ServiceChain() => const RefusedWithoutDetail(.notOwner),
         _ when decides => const RefusedWithoutDetail(.decisionNotRoot),
         // An outcome extends a decision's chain, through its owner, or
         // nothing.
@@ -1584,6 +1593,13 @@ final class _OwnerUnread extends _TrajectoryOwner {
   const _OwnerUnread(this.hole);
 
   final ObjectId hole;
+}
+
+/// A chain the service writes and no sender may extend: its `started`
+/// entries, each after the last whether or not it is still the tip, and the
+/// roots it writes for itself (`users-assigned-uids`, read records).
+final class _ServiceChain extends _ChainOwner {
+  const _ServiceChain();
 }
 
 /// The chain a decision on [proposal] starts: the airlock's to extend until

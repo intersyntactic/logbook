@@ -21,11 +21,15 @@
   record anywhere on an `extends:` or `once:` line is refused, as is one
   naming `started` as a kind to follow. An attaching kind's root attaches
   whatever a line says of it.
-- **Fixed: nothing but the service may follow a `started` entry.** Before,
+- **Fixed: no sender extends a chain the service writes itself.** Before,
   any sender could extend the `started` chain; the service writes each
   `started` after the last whether or not it is still the tip, so the next
   restart's `started` was not linked on reload, and its sender table's
-  `attaching:` kinds were never read back.
+  `attaching:` kinds were never read back. The `started` chain, and the
+  `users-assigned-uids` and read-record roots, now refuse every sender
+  `not-owner`, whatever the table says.
+- While a `started` entry is a hole, every `once:` kind with no entry yet
+  waits on it; it heals at a start with the table it recorded.
 - **Breaking: these rules hold from a logbook's first entry.** A deployment
   moving to them starts a fresh logbook, as 0.9.0's dispatch rules already
   do.
@@ -35,7 +39,7 @@
 - **Breaking:** is_logbook_format ^0.4.0, where `driver-release-expected`
   is `driver-version-expected`, `wrong-release` is `wrong-version`, and the
   dispatch marker kind is gone.
-- **The code hash changes**: `893439e2f77875a49f64274cded66ab12468196c946780bf0604ff4b10fb7350`.
+- **The code hash changes**: `2821678dcab7bd3adf5303f27ddf3532a35fce2fb2f2fed53451dbb95b35438f`.
 
 ## 0.9.0
 

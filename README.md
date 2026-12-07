@@ -230,7 +230,9 @@ too.
   new entry, and the chains open again.
 - If the hole was the service's own `started` entry, the service keeps its
   bytes itself at the next start, as long as the sender table hasn't
-  changed.
+  changed. Until then every `once:` kind with no entry yet waits on it (see
+  One of a kind), so after changing the table, put the old one back for
+  one start to heal it.
 - A `mission-ended` or `trajectory-closed` after a hole still closes what it
   names.
 
@@ -342,9 +344,11 @@ follow that entry's kind. That holds for every kind: one no line names may
 not extend such a chain at all, so every kind that does needs a line. The
 check is on the entry named as previous, never the chain's first entry, so
 an answer above can't be followed by a second one: no line lets anything
-follow `whatsapp-translated`. Nothing may follow `started`, the service's
-own entry: the service writes each one after the last whether or not it is
-still the chain's tip, so a table naming `started` is refused.
+follow `whatsapp-translated`. The chains the service writes itself (its
+`started` entries, each written after the last whether or not it is still
+the tip, `users-assigned-uids` and the read records) take nothing from a
+sender, whatever the table says: naming one as previous is refused
+`not-owner`, and a table naming one of those kinds is refused.
 
 `-` among the kinds lets the kind be a root too. A kind a line names
 without `-` is refused `kind-may-not-be-root` as a root, so an answer with
