@@ -250,8 +250,9 @@ The sender table has one line per user, then the kinds that user may send:
 
 ### Chains a trajectory owns
 
-Most chains take an entry from any user the table lets send its kind. A
-trajectory's chain is different: only one user may extend it. Three kinds
+A chain no trajectory owns takes what the table's `extends:` lines allow
+(below), from any user the table lets send the kind. A trajectory's chain
+is different: only one user may extend it. Three kinds
 mean something to the service for this, and every other kind still means
 nothing:
 
@@ -323,6 +324,57 @@ is that trajectory's loop user, and it closes with the trajectory's mission:
     attaching: reply-chunk
     loop-launcher users-assigned-to-trajectory
     docking-station mission-ended trajectory-closed
+
+### Which kind may follow which
+
+A chain no trajectory owns is open to every user the table lets send some
+kind, so without a rule one program could take the tip of another's chain:
+a Teams translator could write its answer after a WhatsApp event, and the
+WhatsApp translator's answer would then be refused `not-tip`. An
+`extends:` line says which kinds an entry of one kind may follow:
+
+    extends: whatsapp-translated whatsapp-event
+    extends: mission-ended - docking-station-set-up mission-ended trajectory-closed
+
+An entry that names a previous entry on a chain no trajectory owns is
+refused `kind-may-not-follow <previous kind>` unless a line lets its kind
+follow that entry's kind. That holds for every kind: one no line names may
+not extend such a chain at all, so every kind that does needs a line. The
+check is on the entry named as previous, never the chain's first entry, so
+an answer above can't be followed by a second one: no line lets anything
+follow `whatsapp-translated`. `started`, the service's own entry, can be
+named as a previous kind, and its chain takes only what a line allows.
+
+`-` among the kinds lets the kind be a root too. A kind a line names
+without `-` is refused `kind-may-not-be-root` as a root, so an answer with
+no event is refused. **A kind no line names may be a root freely.**
+`driver-pool-serving`, `driver-pool-stopped` and `driver-version-expected`
+are roots, so a line naming one of them without `-` would refuse every one.
+Several lines for one kind add up.
+
+Chains a trajectory owns, attached chains and decisions' chains keep their
+own rules above, which no line changes. A table may not name
+`users-assigned-to-trajectory`, `users-assigned-uids`,
+`airlock-decision-on-action`, `outcome-of-proposed-action` or the read
+records on an `extends:` or `once:` line: where those go is the service's
+to say.
+
+### One of a kind
+
+A `once:` line names kinds the logbook holds one entry of, such as a
+program's set-up marker:
+
+    once: docking-station-set-up whatsapp-translator-started
+
+The same bytes again are refused `duplicate <id>`, as always. Other bytes
+of that kind are refused `once-kind-again <first>`, naming the one it
+holds, so a writer can tell "mine is in" from "another is". While any entry
+in the logbook is a hole, a `once:` kind with no entry yet is refused
+`hole <id>`: the hole's kind is in its lost bytes, so it may be the first.
+Sending the hole's bytes again opens it.
+
+Both rules hold from a logbook's first entry. A deployment that moves to
+them starts a fresh logbook.
 
 ### Dispatch through the logbook
 

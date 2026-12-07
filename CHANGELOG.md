@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.10.0
+
+- **Breaking: `extends: <kind> <previous kinds>`, refused by default.** An
+  entry naming a previous entry on a chain no trajectory owns is refused
+  `kind-may-not-follow <previous kind>` unless a line lets its kind follow
+  that entry's kind. A kind with no line may not extend such a chain at all,
+  so every kind that does, the docking station's closing kinds among them,
+  needs a line; the service's own `started` chain is closed the same way.
+  `-` among the kinds lets the kind be a root; a kind a line names without
+  `-` is refused `kind-may-not-be-root` as a root. A kind no line names may
+  be a root freely. Several lines for a kind add up. Chains a trajectory
+  owns, attached chains and decisions' chains are unchanged.
+- **`once: <kinds>`.** The logbook holds one entry of each: other bytes of
+  the kind are refused `once-kind-again <first>`. While any entry is a hole,
+  a `once:` kind with no entry yet is refused `hole <id>`, since the hole may
+  be its first.
+- A table naming `users-assigned-to-trajectory`, `users-assigned-uids`,
+  `airlock-decision-on-action`, `outcome-of-proposed-action` or a read
+  record on an `extends:` or `once:` line is refused.
+- **Breaking: these rules hold from a logbook's first entry.** A deployment
+  moving to them starts a fresh logbook, as 0.9.0's dispatch rules already
+  do.
+- Who owns a chain is one sealed type instead of three maps, and every
+  write answer is built as is_logbook_format's `WriteAnswer`; no answer
+  changed.
+- **Breaking:** is_logbook_format ^0.4.0, where `driver-release-expected`
+  is `driver-version-expected`, `wrong-release` is `wrong-version`, and the
+  dispatch marker kind is gone.
+- **The code hash changes**: `7e181d0af131b3626b83cff851271be040cbad052387c3f3e8ba22cd7ad0a24c`.
+
 ## 0.9.0
 
 - **Dispatch through the logbook, part 1: the decision chain.** An

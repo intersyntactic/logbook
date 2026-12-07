@@ -157,10 +157,10 @@ packages:
     dependency: "direct main"
     description:
       name: is_logbook_format
-      sha256: ed6160983861d786997219eddf657ace94427b28212fd31ec2fe1604efdf1a86
+      sha256: cf4fcc63fdeb4a9108c2f738b41b6bd159e6da30995fff8d74c84afedb850570
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.0"
+    version: "0.4.0"
   is_unix_socket_user_check:
     dependency: "direct main"
     description:
