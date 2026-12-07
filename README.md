@@ -230,7 +230,9 @@ too.
   new entry, and the chains open again.
 - If the hole was the service's own `started` entry, the service keeps its
   bytes itself at the next start, as long as the sender table hasn't
-  changed.
+  changed. Until then every `once:` kind with no entry yet waits on it (see
+  One of a kind), so after changing the table, put the old one back for
+  one start to heal it.
 - A `mission-ended` or `trajectory-closed` after a hole still closes what it
   names.
 
@@ -250,8 +252,9 @@ The sender table has one line per user, then the kinds that user may send:
 
 ### Chains a trajectory owns
 
-Most chains take an entry from any user the table lets send its kind. A
-trajectory's chain is different: only one user may extend it. Three kinds
+A chain no trajectory owns takes what the table's `extends:` lines allow
+(below), from any user the table lets send the kind. A trajectory's chain
+is different: only one user may extend it. Three kinds
 mean something to the service for this, and every other kind still means
 nothing:
 
@@ -324,6 +327,64 @@ is that trajectory's loop user, and it closes with the trajectory's mission:
     loop-launcher users-assigned-to-trajectory
     docking-station mission-ended trajectory-closed
 
+### Which kind may follow which
+
+A chain no trajectory owns is open to every user the table lets send some
+kind, so without a rule one program could take the tip of another's chain:
+a Teams translator could write its answer after a WhatsApp event, and the
+WhatsApp translator's answer would then be refused `not-tip`. An
+`extends:` line says which kinds an entry of one kind may follow:
+
+    extends: whatsapp-translated whatsapp-event
+    extends: mission-ended - docking-station-set-up mission-ended trajectory-closed
+
+An entry that names a previous entry on a chain no trajectory owns is
+refused `kind-may-not-follow` unless a line lets its kind
+follow that entry's kind. That holds for every kind: one no line names may
+not extend such a chain at all, so every kind that does needs a line. The
+check is on the entry named as previous, never the chain's first entry, so
+an answer above can't be followed by a second one: no line lets anything
+follow `whatsapp-translated`. The chains the service writes itself (its
+`started` entries, each written after the last whether or not it is still
+the tip, `users-assigned-uids` and the read records) take nothing from a
+sender, whatever the table says: naming one as previous is refused
+`not-owner`, and a table naming one of those kinds is refused.
+
+`-` among the kinds lets the kind be a root too. A kind a line names
+without `-` is refused `kind-may-not-be-root` as a root, so an answer with
+no event is refused. **A kind no line names may be a root freely.**
+`driver-process-serving`, `driver-process-stopped` and `driver-version-expected`
+are roots, so a line naming one of them without `-` would refuse every one.
+Several lines for one kind add up.
+
+Chains a trajectory owns, attached chains and decisions' chains keep their
+own rules above, which no line changes: an attaching kind's root attaches
+whatever a line says about it. A table may not name
+`users-assigned-to-trajectory`, `users-assigned-uids`,
+`airlock-decision-on-action`, `outcome-of-proposed-action` or the read
+records anywhere on an `extends:` or `once:` line: where those go is the
+service's to say.
+
+### One of a kind
+
+A `once:` line names kinds the logbook holds one entry of, such as a
+program's set-up marker:
+
+    once: docking-station-set-up whatsapp-translator-started
+
+The same bytes again are refused `duplicate <id>`, as always. Other bytes
+of that kind, sent where the sender may write, are refused
+`once-kind-again`, so a writer can tell "mine is in" (`duplicate`) from
+"another is". Neither refusal names the kind of an entry the sender may
+not read. Where the sender may not write (a previous it may not follow, a
+chain it doesn't own), that refusal comes first. While any entry
+in the logbook is a hole, a `once:` kind with no entry yet is refused
+`hole <id>`: the hole's kind is in its lost bytes, so it may be the first.
+Sending the hole's bytes again opens it.
+
+Both rules hold from a logbook's first entry. A deployment that moves to
+them starts a fresh logbook.
+
 ### Dispatch through the logbook
 
 The airlock's decisions and their outcomes follow stricter rules, which
@@ -333,7 +394,7 @@ starts a fresh logbook: none of an older logbook's chains carry across.
 - `airlock-decision-on-action` is a root that attaches by itself, with no
   `attaching:` line (a table that lists it there is refused). Its first body
   line names the entry it decides on, usually a proposal; an `Allow` then
-  has `pool <name>` and `valid-until <ms>` lines, and a deny has neither
+  has `driver <name>` and `valid-until <ms>` lines, and a deny has neither
   (is_logbook_format's `DecisionBody`). It joins that entry's trajectory.
 - One decision per entry: a second is `refused decided-again <entry>`, and
   so is a decision on an entry of a decision chain, or one that names a

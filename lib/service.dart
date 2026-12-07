@@ -39,9 +39,11 @@
 /// its mission, and one of kind [Kind.trajectoryClosed] every chain of one
 /// trajectory, even one whose users are not assigned yet. A kind the table
 /// lists as attaching starts a chain that names its parent entry on its
-/// first body line, and belongs to that entry's trajectory. Every other chain takes an entry from any user the
-/// table lets send its kind. Who owns what is read back from the logbook on
-/// every start, so a restart refuses exactly what the live service did.
+/// first body line, and belongs to that entry's trajectory. Every other chain
+/// takes an entry from any user the table lets send its kind, when an
+/// `extends:` line lets that kind follow the entry it names (see
+/// [SenderTable]). Who owns what is read back from the logbook on every
+/// start, so a restart refuses exactly what the live service did.
 ///
 /// The airlock dispatches through the logbook. A
 /// [Kind.airlockDecisionOnAction] is a root that attaches, by itself, to the
@@ -129,6 +131,21 @@ enum OwnershipKind {
 /// its users to itself. Without it, a
 /// trajectory's two users are distinct, and no user is in use by two open
 /// trajectories.
+///
+/// A line `extends: <kind> <previous kinds>` lets an entry of `<kind>`
+/// extend a chain no trajectory owns when the entry it names as previous is
+/// one of `<previous kinds>`; `-` among them lets it be a root too. Such a
+/// chain takes nothing a line does not allow, so every kind that extends
+/// one needs a line. A kind no line names on the left may be a root freely:
+/// `driver-process-serving`, `driver-process-stopped` and
+/// `driver-version-expected`, say, are roots, and a line naming one of them
+/// without `-` would refuse every one. Chains a trajectory owns, attached
+/// chains (an attaching root included) and decisions' chains keep their own
+/// rules, which no line changes. `started` and the kinds the service places
+/// may not be named on either side.
+///
+/// A line `once: <kinds>` lets the logbook hold one entry of each of those
+/// kinds: a second, with other bytes, is refused `once-kind-again`.
 final class SenderTable {
   SenderTable._(
     this.bytes,
@@ -136,6 +153,8 @@ final class SenderTable {
     this.attaching,
     this._reads,
     this._oneUser,
+    this._mayFollow,
+    this._once,
   );
 
   /// The table as it was read, which the `started` entry holds.
@@ -152,9 +171,38 @@ final class SenderTable {
   /// the way it looks up an assignment's users.
   final String? _oneUser;
 
+  /// What each kind an `extends:` line names may follow.
+  final Map<Kind, _MayFollow> _mayFollow;
+
+  /// The kinds a `once:` line names.
+  final Set<Kind> _once;
+
   static const _attachingLabel = 'attaching:';
   static const _readsLabel = 'reads:';
   static const _oneUserLabel = 'one-user:';
+  static const _extendsLabel = 'extends:';
+  static const _onceLabel = 'once:';
+
+  /// The `-` in an `extends:` line: the kind may be a root.
+  static const _root = '-';
+
+  /// Whether the service alone says where an entry of [kind] goes, or how
+  /// many there are: no `extends:` or `once:` line may name it.
+  static bool _placedByService(Kind kind) => switch (OwnershipKind.of(kind)) {
+    OwnershipKind.usersAssignedToTrajectory ||
+    OwnershipKind.usersAssignedUids ||
+    OwnershipKind.decisionOnAction => true,
+    OwnershipKind.missionEnded || OwnershipKind.trajectoryClosed => false,
+    null => kind == Kind.outcomeOfProposedAction || writtenByService(kind),
+  };
+
+  /// Whether the service writes every entry of [kind] itself, on a chain no
+  /// sender may extend.
+  static bool writtenByService(Kind kind) =>
+      kind == Kind.started ||
+      OwnershipKind.of(kind) == OwnershipKind.usersAssignedUids ||
+      kind == ReadRecord.acceptedKind ||
+      kind == ReadRecord.refusedKind;
 
   /// [bytes] as a table. Throws a [FormatException] naming the line when a
   /// line has no kinds, a kind is not one [Kind.parse] takes, an attaching
@@ -171,6 +219,8 @@ final class SenderTable {
     final attaching = <Kind>{};
     final reads = <UserId, _KindsRead>{};
     String? oneUser;
+    final mayFollow = <Kind, _MayFollow>{};
+    final once = <Kind>{};
     final lines = utf8.decode(bytes).split('\n');
     for (var n = 0; n < lines.length; n++) {
       final words = lines[n].trim().split(RegExp(r'\s+'));
@@ -219,6 +269,53 @@ final class SenderTable {
         oneUser = words[1];
         continue;
       }
+      if (words.first == _extendsLabel) {
+        final kind = Kind.parse(words[1]);
+        if (kind == null) {
+          throw FormatException('line ${n + 1}: ${words[1]} is not a kind');
+        }
+        if (_placedByService(kind)) {
+          throw FormatException('line ${n + 1}: ${words[1]} cannot be listed');
+        }
+        if (words.length < 3) {
+          throw FormatException('line ${n + 1}: ${words[1]} follows nothing');
+        }
+        final previous = <Kind>{};
+        var root = false;
+        for (final word in words.skip(2)) {
+          if (word == _root) {
+            root = true;
+            continue;
+          }
+          final before = Kind.read(word);
+          if (before == null) {
+            throw FormatException('line ${n + 1}: $word is not a kind');
+          }
+          if (_placedByService(before)) {
+            throw FormatException('line ${n + 1}: $word cannot be listed');
+          }
+          previous.add(before);
+        }
+        final line = _MayFollow(previous, mayBeRoot: root);
+        mayFollow[kind] = switch (mayFollow[kind]) {
+          final earlier? => earlier.plus(line),
+          null => line,
+        };
+        continue;
+      }
+      if (words.first == _onceLabel) {
+        for (final word in words.skip(1)) {
+          final kind = Kind.parse(word);
+          if (kind == null) {
+            throw FormatException('line ${n + 1}: $word is not a kind');
+          }
+          if (_placedByService(kind)) {
+            throw FormatException('line ${n + 1}: $word cannot be listed');
+          }
+          once.add(kind);
+        }
+        continue;
+      }
       final user = uidOf(words.first);
       if (user == null) {
         throw FormatException('line ${n + 1}: no user ${words.first}');
@@ -244,6 +341,8 @@ final class SenderTable {
       attaching,
       reads,
       oneUser,
+      mayFollow,
+      once,
     );
   }
 
@@ -265,6 +364,41 @@ final class SenderTable {
 
   /// Whether [user] may send [kind].
   bool allows(UserId user, Kind kind) => _kinds[user]?.contains(kind) ?? false;
+
+  /// Why an entry of [kind] may not follow an entry of [previous] on a chain
+  /// no trajectory owns; null when an `extends:` line lets it.
+  WriteRefusal? refuseFollowing(Kind kind, Kind previous) =>
+      _mayFollow[kind]?.previous.contains(previous) ?? false
+      ? null
+      : const RefusedWithoutDetail(.kindMayNotFollow);
+
+  /// Why an entry of [kind] may not be a root: an `extends:` line names it
+  /// without `-`. Null when no line names it, or one says `-`.
+  WriteRefusal? refuseRoot(Kind kind) => switch (_mayFollow[kind]) {
+    _MayFollow(mayBeRoot: false) => const RefusedWithoutDetail(
+      .kindMayNotBeRoot,
+    ),
+    _MayFollow() || null => null,
+  };
+
+  /// Whether the logbook holds one entry of [kind] at most.
+  bool once(Kind kind) => _once.contains(kind);
+}
+
+/// What an `extends:` line lets a kind follow: entries of [previous], and,
+/// when [mayBeRoot], nothing.
+final class _MayFollow {
+  const _MayFollow(this.previous, {required this.mayBeRoot});
+
+  final Set<Kind> previous;
+  final bool mayBeRoot;
+
+  /// This line widened by [other], a later one for the same kind: either's
+  /// kinds, and a root if either allows one.
+  _MayFollow plus(_MayFollow other) => _MayFollow({
+    ...previous,
+    ...other.previous,
+  }, mayBeRoot: mayBeRoot || other.mayBeRoot);
 }
 
 /// The kinds a `reads:` line lets a user read on every trajectory.
@@ -415,6 +549,9 @@ final class LogbookService {
 
   /// Each decided entry's decision.
   final _decisionOn = <ObjectId, ObjectId>{};
+
+  /// Every kind the logbook holds an entry of, for `once:`.
+  final _kindsHeld = <Kind>{};
 
   /// Users looked up since the chains were last read back.
   final _uids = <String, UserId?>{};
@@ -568,6 +705,7 @@ final class LogbookService {
     _closedTrajectories.clear();
     _attaching = {};
     _decisionOn.clear();
+    _kindsHeld.clear();
     _uids.clear();
     final entries = File('${logbook.dir.path}/entries');
     if (!entries.existsSync()) return;
@@ -696,7 +834,11 @@ final class LogbookService {
   void _index(ObjectId entry, _Header header) {
     _at[entry] = _order.length;
     _order.add(_Indexed(entry, header));
+    _kindsHeld.add(header.kind);
   }
+
+  /// The kind of [entry], which the logbook holds with a header.
+  Kind _kindOf(ObjectId entry) => _order[_at[entry]!].header.kind;
 
   /// Indexes and links [bytes], just added as the 96 bytes [link], and moves
   /// each subscriber on to it.
@@ -731,6 +873,9 @@ final class LogbookService {
     final kind = header.kind;
     if (_close(kind, body)) return;
     final ownership = OwnershipKind.of(kind);
+    if (header.previous == null && SenderTable.writtenByService(kind)) {
+      _ownerOf[entry] = const _ServiceChain();
+    }
     if (kind == Kind.started) {
       _attaching = SenderTable.attachingIn(body);
       _lastStarted = entry;
@@ -785,6 +930,7 @@ final class LogbookService {
   _TrajectoryOwner _trajectoryOwnerAt(ObjectId? start) =>
       switch (_ownerAt(start)) {
         _DecisionChain(:final trajectoryOwner) => trajectoryOwner,
+        _ServiceChain() => const _NoTrajectory(),
         final _TrajectoryOwner owner => owner,
       };
 
@@ -864,7 +1010,7 @@ final class LogbookService {
       // Whether a trajectory owns the chain waits on bytes that are lost.
       case _OwnerUnread(:final hole):
         return RefusedHole(hole);
-      case _NoTrajectory() || _OwnedByTrajectory():
+      case _NoTrajectory() || _OwnedByTrajectory() || _ServiceChain():
     }
     // Before any final word: a later hole may be a decision on it.
     final at = _position[proposal]!;
@@ -935,8 +1081,12 @@ final class LogbookService {
         // An outcome extends a decision's chain, through its owner, or
         // nothing.
         _ when outcome => const RefusedWithoutDetail(.outcomeNotRoot),
+        // Whatever the table says: the service writes these chains alone.
+        _ServiceChain() => const RefusedWithoutDetail(.notOwner),
         _OwnedByTrajectory(:final trajectory) => _owned(user, trajectory),
-        _NoTrajectory() => null,
+        // Only what an `extends:` line allows: the previous entry is on a
+        // chain whose start is no hole, so the logbook holds its header.
+        _NoTrajectory() => _senders.refuseFollowing(kind, _kindOf(previous)),
       };
     }
     if (assigns) {
@@ -944,7 +1094,9 @@ final class LogbookService {
     }
     if (decision != null) return _refuseDecision(decision);
     if (outcome) return const RefusedWithoutDetail(.outcomeNotRoot);
-    if (!_attaching.contains(kind)) return null;
+    // An attaching root starts a chain its parent's trajectory owns, which
+    // the attach rules below govern, never an `extends:` line.
+    if (!_attaching.contains(kind)) return _senders.refuseRoot(kind);
     final parent = _parentIn(body);
     if (parent == null) return const RefusedWithoutDetail(.noParent);
     final start = _chainOf[parent];
@@ -1087,6 +1239,13 @@ final class LogbookService {
     // chain it may extend.
     if (_ownership(user, header, request) case final refusal?) {
       return refusal;
+    }
+    if (_senders.once(kind)) {
+      if (_kindsHeld.contains(kind)) {
+        return const RefusedWithoutDetail(.onceKindAgain);
+      }
+      // A hole's kind is in its lost bytes: it may be the first.
+      if (_holes.firstOrNull case final hole?) return RefusedHole(hole);
     }
     if (previous != null) {
       final start = _chainOf[previous]!;
@@ -1436,6 +1595,13 @@ final class _OwnerUnread extends _TrajectoryOwner {
   const _OwnerUnread(this.hole);
 
   final ObjectId hole;
+}
+
+/// A chain the service writes and no sender may extend: its `started`
+/// entries, each after the last whether or not it is still the tip, and the
+/// roots it writes for itself (`users-assigned-uids`, read records).
+final class _ServiceChain extends _ChainOwner {
+  const _ServiceChain();
 }
 
 /// The chain a decision on [proposal] starts: the airlock's to extend until

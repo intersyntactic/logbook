@@ -87,8 +87,10 @@ void main() {
   late LogbookService service;
 
   /// [table] with a line letting the user running the tests read every
-  /// kind, as the service's `started` entry records it.
-  String withReader(String table) => '${table}reads: $me *\n';
+  /// kind, and one letting a turn follow a turn on a chain no trajectory
+  /// owns, as the service's `started` entry records it.
+  String withReader(String table) =>
+      '${table}reads: $me *\nextends: turn - turn\n';
 
   /// A service on [dir] whose sender table is [table], which the user running
   /// the tests may read all of.
@@ -561,7 +563,12 @@ void main() {
         trajectory2 = 'a2' * 32,
         trajectory3 = 'a3' * 32;
     final mission1 = 'b1' * 32, mission2 = 'b2' * 32;
-    const table = 'attaching: reply-chunk\n';
+    // The docking station's decisions chain: each closing entry follows the
+    // last decision (a turn, here), and the first may be a root.
+    const table =
+        'attaching: reply-chunk\n'
+        'extends: mission-ended - mission-ended trajectory-closed turn\n'
+        'extends: trajectory-closed - mission-ended trajectory-closed turn\n';
 
     String ok(String answer) {
       expect(answer, startsWith('ok '));
@@ -1646,11 +1653,18 @@ void main() {
 
     String? hashOf(Object item) => item is Frame ? item.hash : null;
 
+    /// A service whose table is [table], in which a turn may follow a turn,
+    /// and a witnessed a turn or a witnessed.
     Future<void> startReading(String table) async {
       await service.close();
       service = await LogbookService.start(
         Logbook.open(dir)!,
-        SenderTable.parse(bytesOf(table)),
+        SenderTable.parse(
+          bytesOf(
+            '${table}extends: turn - turn\n'
+            'extends: witnessed - turn witnessed\n',
+          ),
+        ),
         socket,
         readSocket: readSocket,
         uidOf: (name) => UserId.parse(int.parse(name)),
@@ -2367,6 +2381,205 @@ void main() {
     });
   });
 
+  group('extends: and once:', () {
+    String ok(String answer) {
+      expect(answer, startsWith('ok '));
+      return answer.substring('ok '.length);
+    }
+
+    const sends =
+        'whatsapp-event whatsapp-translated teams-translated '
+        'docking-station-set-up users-assigned-to-trajectory';
+
+    Future<void> restart(String rules) async {
+      await service.close();
+      service = await start('$me $sends turn\n$rules');
+    }
+
+    /// Deletes the bytes of entry [id], so a restart reads it as a hole.
+    void lose(String id) =>
+        File('${dir.path}/objects/${id.substring(0, 2)}/${id.substring(2)}')
+            .deleteSync();
+
+    test(
+      'a chain no trajectory owns takes only what a line lets follow',
+      () async {
+        await restart('extends: whatsapp-translated whatsapp-event\n');
+        final e = ok(await send(socket, 'whatsapp-event\n-\nhi'));
+        // Another source's translator cannot take the event's tip.
+        expect(
+          await send(socket, 'teams-translated\n$e\nsquat'),
+          'refused kind-may-not-follow',
+        );
+        final a1 = ok(await send(socket, 'whatsapp-translated\n$e\nhello'));
+        // An answer is the last word: no line lets anything follow it.
+        expect(
+          await send(socket, 'whatsapp-translated\n$a1\nagain'),
+          'refused kind-may-not-follow',
+        );
+        // A second answer to the event, other bytes: not its tip any more.
+        expect(
+          await send(socket, 'whatsapp-translated\n$e\nhowdy'),
+          'refused not-tip $a1',
+        );
+        expect(
+          await send(socket, 'whatsapp-translated\n$e\nhello'),
+          'refused duplicate $a1',
+        );
+      },
+    );
+
+    test('a kind a line names is a root only when the line says -', () async {
+      await restart('extends: whatsapp-translated whatsapp-event\n');
+      expect(
+        await send(socket, 'whatsapp-translated\n-\nno event'),
+        'refused kind-may-not-be-root',
+      );
+      // No line names it, so it roots freely.
+      ok(await send(socket, 'whatsapp-event\n-\nhi'));
+      // A second line for the kind adds to the first.
+      await restart(
+        'extends: whatsapp-translated whatsapp-event\n'
+        'extends: whatsapp-translated -\n',
+      );
+      ok(await send(socket, 'whatsapp-translated\n-\nno event'));
+    });
+
+    test('a chain a trajectory owns keeps its own rule', () async {
+      await restart('');
+      final assigned = ok(
+        await send(
+          socket,
+          'users-assigned-to-trajectory\n-\n'
+          '{"trajectory":"${'a1' * 32}","mission":"${'b1' * 32}",'
+          '"loopUser":"$me","suit":"9001"}',
+        ),
+      );
+      // No line lets a turn follow an assignment; the loop user still may.
+      ok(await send(socket, 'turn\n$assigned\nmine'));
+    });
+
+    test(
+      'an attaching root attaches whatever a line says of its kind',
+      () async {
+        await service.close();
+        // The line names reply-chunk without `-`: as an attaching root it is
+        // still the attach rules' to judge, never refused as a root.
+        service = await start(
+          '$me $sends reply-chunk turn\n'
+          'attaching: reply-chunk\n'
+          'extends: reply-chunk whatsapp-event\n',
+        );
+        final assigned = ok(
+          await send(
+            socket,
+            'users-assigned-to-trajectory\n-\n'
+            '{"trajectory":"${'a1' * 32}","mission":"${'b1' * 32}",'
+            '"loopUser":"$me","suit":"9001"}',
+          ),
+        );
+        ok(await send(socket, 'reply-chunk\n-\n$assigned\nchunk'));
+      },
+    );
+
+    test(
+      "no sender extends the service's own started chain, whatever the table",
+      () async {
+        // A table that lets a turn follow anything it may name.
+        await restart('extends: turn - turn whatsapp-event\n');
+        final started = ObjectId.of(bytesOf(object(count()))).hex;
+        expect(
+          await send(socket, 'turn\n$started\nsquat'),
+          'refused not-owner',
+        );
+        // Read back after a restart, it is still the service's.
+        await restart('extends: turn - turn whatsapp-event\n');
+        expect(
+          await send(socket, 'turn\n$started\nsquat'),
+          'refused not-owner',
+        );
+      },
+    );
+
+    test('a once kind holds one entry', () async {
+      await restart('once: docking-station-set-up\n');
+      final first = ok(await send(socket, 'docking-station-set-up\n-\nv1'));
+      expect(
+        await send(socket, 'docking-station-set-up\n-\nv1'),
+        'refused duplicate $first',
+      );
+      expect(
+        await send(socket, 'docking-station-set-up\n-\nv2'),
+        'refused once-kind-again',
+      );
+      await restart('once: docking-station-set-up\n');
+      expect(
+        await send(socket, 'docking-station-set-up\n-\nv2'),
+        'refused once-kind-again',
+      );
+    });
+
+    test('a once kind waits while any bytes are lost, since they may be its '
+        'first', () async {
+      await restart('once: docking-station-set-up\n');
+      const lostBytes = 'turn\n-\nlost';
+      final hole = ok(await send(socket, lostBytes));
+      lose(hole);
+      await restart('once: docking-station-set-up\n');
+      expect(
+        await send(socket, 'docking-station-set-up\n-\nv1'),
+        'refused hole $hole',
+      );
+      // Another kind is not held up.
+      ok(await send(socket, 'whatsapp-event\n-\nhi'));
+      expect(await send(socket, lostBytes), 'ok $hole');
+      ok(await send(socket, 'docking-station-set-up\n-\nv1'));
+      // A known first answers before any later hole.
+      final later = ok(await send(socket, 'turn\n-\nlater'));
+      lose(later);
+      await restart('once: docking-station-set-up\n');
+      expect(
+        await send(socket, 'docking-station-set-up\n-\nv2'),
+        'refused once-kind-again',
+      );
+    });
+
+    test('a table cannot name a kind the service places', () {
+      for (final bad in [
+        'extends: users-assigned-to-trajectory -\n',
+        'extends: users-assigned-uids -\n',
+        'extends: airlock-decision-on-action -\n',
+        'extends: outcome-of-proposed-action airlock-decision-on-action\n',
+        'extends: read-accepted -\n',
+        'extends: turn\n',
+        'extends: turn not/a/kind\n',
+        'extends: started -\n',
+        // Nor as a kind followed: `started` and every kind the service places.
+        'extends: turn started\n',
+        'extends: turn users-assigned-to-trajectory\n',
+        'extends: turn users-assigned-uids\n',
+        'extends: turn airlock-decision-on-action\n',
+        'extends: turn outcome-of-proposed-action\n',
+        'extends: turn read-accepted\n',
+        'extends: turn - read-refused\n',
+        'once: users-assigned-to-trajectory\n',
+        'once: airlock-decision-on-action\n',
+        'once: read-refused\n',
+        'once: not/a/kind\n',
+      ]) {
+        expect(
+          () => SenderTable.parse(bytesOf(bad)),
+          throwsFormatException,
+          reason: bad,
+        );
+      }
+      // The closing kinds are the docking station's to chain.
+      SenderTable.parse(
+        bytesOf('extends: mission-ended - trajectory-closed\nonce: turn\n'),
+      );
+    });
+  });
+
   group('the sender table', () {
     test('refuses a kind it cannot hold, and a user it cannot find', () {
       for (final bad in [
@@ -2498,7 +2711,7 @@ void main() {
     }
 
     String allow(String on) =>
-        'airlock-decision-on-action\n-\n$on\npool web\n'
+        'airlock-decision-on-action\n-\n$on\ndriver web\n'
         'valid-until 1764900000000\nallowed';
     String deny(String on) => 'airlock-decision-on-action\n-\n$on\ndenied';
     String outcome(String after, String what) =>
@@ -2689,9 +2902,9 @@ void main() {
       for (final bad in [
         'airlock-decision-on-action\n-\nno parent',
         'airlock-decision-on-action\n-\n',
-        'airlock-decision-on-action\n-\n$unknown\npool web\nallowed',
-        'airlock-decision-on-action\n-\n$unknown\npool w b\nvalid-until 1\n',
-        'airlock-decision-on-action\n-\n$unknown\npool web\nvalid-until -1\n',
+        'airlock-decision-on-action\n-\n$unknown\ndriver web\nallowed',
+        'airlock-decision-on-action\n-\n$unknown\ndriver w b\nvalid-until 1\n',
+        'airlock-decision-on-action\n-\n$unknown\ndriver web\nvalid-until -1\n',
       ]) {
         expect(
           await sendAs(airlock, bad),
@@ -2707,6 +2920,18 @@ void main() {
       expect(
         await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$c\n')),
         'refused decision-not-root',
+      );
+      // On the service's own chain too: the dispatch rule answers first.
+      final at = [for (var i = count(); i > 0; i--) i]
+          .firstWhere((i) => object(i).startsWith('started\n'));
+      final started = ObjectId.of(bytesOf(object(at))).hex;
+      expect(
+        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$started\n')),
+        'refused decision-not-root',
+      );
+      expect(
+        await sendAs(airlock, outcome(started, 'ran it')),
+        'refused outcome-not-root',
       );
     });
 

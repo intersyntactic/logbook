@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.10.0
+
+- **Breaking: `extends: <kind> <previous kinds>`, refused by default.** An
+  entry naming a previous entry on a chain no trajectory owns is refused
+  `kind-may-not-follow` unless a line lets its kind follow
+  that entry's kind. A kind with no line may not extend such a chain at all,
+  so every kind that does, the docking station's closing kinds among them,
+  needs a line; the service's own `started` chain is closed the same way.
+  `-` among the kinds lets the kind be a root; a kind a line names without
+  `-` is refused `kind-may-not-be-root` as a root. A kind no line names may
+  be a root freely. Several lines for a kind add up. Chains a trajectory
+  owns, attached chains and decisions' chains are unchanged.
+- **`once: <kinds>`.** The logbook holds one entry of each: other bytes of
+  the kind are refused `once-kind-again`. While any entry is a hole,
+  a `once:` kind with no entry yet is refused `hole <id>`, since the hole may
+  be its first.
+- A table naming `users-assigned-to-trajectory`, `users-assigned-uids`,
+  `airlock-decision-on-action`, `outcome-of-proposed-action` or a read
+  record anywhere on an `extends:` or `once:` line is refused, as is one
+  naming `started` as a kind to follow. An attaching kind's root attaches
+  whatever a line says of it.
+- **Fixed: no sender extends a chain the service writes itself.** Before,
+  any sender could extend the `started` chain; the service writes each
+  `started` after the last whether or not it is still the tip, so the next
+  restart's `started` was not linked on reload, and its sender table's
+  `attaching:` kinds were never read back. The `started` chain, and the
+  `users-assigned-uids` and read-record roots, now refuse every sender
+  `not-owner`, whatever the table says.
+- While a `started` entry is a hole, every `once:` kind with no entry yet
+  waits on it; it heals at a start with the table it recorded.
+- **Breaking: these rules hold from a logbook's first entry.** A deployment
+  moving to them starts a fresh logbook, as 0.9.0's dispatch rules already
+  do.
+- Who owns a chain is one sealed type instead of three maps, and every
+  write answer is built as is_logbook_format's `WriteAnswer`; no answer
+  changed.
+- **Breaking:** is_logbook_format ^0.5.0, where `driver-release-expected`
+  is `driver-version-expected`, `wrong-release` is `wrong-version`, the
+  dispatch marker kind is gone, `driver-pool-serving`/`-stopped` are
+  `driver-process-serving`/`-stopped`, and an allowing decision's body
+  names its driver on a `driver <name>` line (was `pool <name>`).
+- **The code hash changes**: `6742ebd0105614619a2663768c81afd3d421dc0850d9993f3a79c4b3fce77636`.
+
 ## 0.9.0
 
 - **Dispatch through the logbook, part 1: the decision chain.** An
