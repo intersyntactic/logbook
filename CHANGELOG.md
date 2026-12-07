@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.11.0
+
+- **`driver: <driver> <user>=<unit> …`.** Names a driver's users and the
+  systemd unit each runs in. A user serves one driver, in one unit: a table
+  naming a user twice is refused. The unit is read, not yet checked.
+- **Who may speak for a driver.** A `driver-process-serving` or
+  `driver-process-stopped` whose body has no whole `driver <name>` first
+  line is refused `driver-line`, and one from a user the `driver:` lines
+  don't give that driver is refused `not-a-user-of-the-driver`.
+- **A driver's users read its decision chains.** They may subscribe to,
+  `get` and `tip` each `Allow` whose head names their driver, and what
+  extends its chain, and nothing on another driver's. A deny is no
+  driver's.
+- **`driver-reads: <driver> <kinds>`.** That driver's users may `get`
+  entries of those kinds on a chain an open trajectory owns, once an
+  `Allow` to the driver is on that trajectory, until it is closed or its
+  mission ended. `get` only: a subscription for those kinds is refused
+  `not-granted`. A line may not name `take` or a kind the service places,
+  nor a driver no `driver:` line names.
+
 ## 0.10.0
 
 - **Breaking: `extends: <kind> <previous kinds>`, refused by default.** An
