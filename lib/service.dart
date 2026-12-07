@@ -399,9 +399,10 @@ final class LogbookService {
   /// Every trajectory ever assigned, by its id.
   final _trajectories = <_TrajectoryId, _Trajectory>{};
 
-  /// Each chain the trajectory that owns it, by the chain's start: its
-  /// `users-assigned-to-trajectory` root, an attached root, or a decision.
-  final _trajectoryOf = <ObjectId, _Trajectory>{};
+  /// Each owned chain's owner, by the chain's start: a
+  /// `users-assigned-to-trajectory` root, an attached root, a decision, or
+  /// a hole. A chain not here belongs to no trajectory.
+  final _ownerOf = <ObjectId, _ChainOwner>{};
 
   /// The missions a `mission-ended` closed.
   final _endedMissions = <_MissionId>{};
@@ -412,15 +413,8 @@ final class LogbookService {
   /// The kinds that attach, as the last `started` entry's table says.
   var _attaching = <Kind>{};
 
-  /// Each attached chain whose owner cannot be read, by its start: the hole
-  /// whose bytes would say, on its parent's chain.
-  final _ownerUnreadBy = <ObjectId, ObjectId>{};
-
   /// Each decided entry's decision.
   final _decisionOn = <ObjectId, ObjectId>{};
-
-  /// Each decision chain's proposal, by the chain's start: the decision.
-  final _proposalOf = <ObjectId, ObjectId>{};
 
   /// Users looked up since the chains were last read back.
   final _uids = <String, UserId?>{};
@@ -569,13 +563,11 @@ final class LogbookService {
     _head = EntryHash.origin;
     _lastStarted = null;
     _trajectories.clear();
-    _trajectoryOf.clear();
-    _ownerUnreadBy.clear();
+    _ownerOf.clear();
     _endedMissions.clear();
     _closedTrajectories.clear();
     _attaching = {};
     _decisionOn.clear();
-    _proposalOf.clear();
     _uids.clear();
     final entries = File('${logbook.dir.path}/entries');
     if (!entries.existsSync()) return;
@@ -639,7 +631,8 @@ final class LogbookService {
   /// failed add leaves them unrecorded until the next start, and the
   /// assignment stands.
   void _recordUids(ObjectId assignment) {
-    final trajectory = _trajectoryOf[assignment]!;
+    // _own just made the assignment's chain its trajectory's.
+    final trajectory = (_ownerOf[assignment]! as _OwnedByTrajectory).trajectory;
     trajectory
       ..loopUser = _uid(trajectory.names.loopUser)
       ..suit = _uid(trajectory.names.suit);
@@ -675,6 +668,7 @@ final class LogbookService {
     _holes.add(entry);
     _chainOf[entry] = entry;
     _tipOf[entry] = entry;
+    _ownerOf[entry] = _OwnerUnread(entry);
   }
 
   /// The hole that may have extended the chain [start] begins: [start]
@@ -746,9 +740,11 @@ final class LogbookService {
       // Registered from its own body, so losing the bytes of the entry it
       // decides on, or of that entry's trajectory, never unregisters it.
       if (DecisionBody.parse(body) case DecisionBody(:final proposal)) {
-        _proposalOf[entry] = proposal;
+        _ownerOf[entry] = _DecisionChain(
+          proposal,
+          _trajectoryOwnerAt(_chainOf[proposal]),
+        );
         _decisionOn.putIfAbsent(proposal, () => entry);
-        _attach(entry, proposal);
       }
     } else if (OwnershipKind.of(kind) ==
         OwnershipKind.usersAssignedToTrajectory) {
@@ -758,12 +754,12 @@ final class LogbookService {
           suit: a.suit,
         ));
         _trajectories[a.trajectory] = trajectory;
-        _trajectoryOf[entry] = trajectory;
+        _ownerOf[entry] = _OwnedByTrajectory(trajectory);
       }
     } else if (OwnershipKind.of(kind) == OwnershipKind.usersAssignedUids) {
       // The first one for an assignment holds; any later one changes nothing.
       if (_UsersAssignedUids.parse(body) case final uids?) {
-        if (_trajectoryOf[uids.assignment] case final trajectory?
+        if (_ownerOf[uids.assignment] case _OwnedByTrajectory(:final trajectory)
             when trajectory.assignment == uids.assignment &&
                 !trajectory.uidsRecorded) {
           trajectory
@@ -773,30 +769,24 @@ final class LogbookService {
         }
       }
     } else if (_attaching.contains(kind)) {
-      if (_parentIn(body) case final parent?) _attach(entry, parent);
+      if (_parentIn(body) case final parent?) {
+        _ownerOf[entry] = _trajectoryOwnerAt(_chainOf[parent]);
+      }
     }
   }
 
-  /// Joins the chain [entry] starts to the trajectory of [parent]'s chain,
-  /// or, when that chain's owner cannot be read, records the hole that
-  /// keeps it unread.
-  void _attach(ObjectId entry, ObjectId parent) {
-    final start = _chainOf[parent];
-    if (_trajectoryOf[start] case final trajectory?) {
-      _trajectoryOf[entry] = trajectory;
-    } else if (_ownerUnreadAt(start) case final hole?) {
-      _ownerUnreadBy[entry] = hole;
-    }
-  }
+  /// The owner of the chain [start] begins; [_NoTrajectory] for no chain,
+  /// as for an entry with no header.
+  _ChainOwner _ownerAt(ObjectId? start) =>
+      _ownerOf[start] ?? const _NoTrajectory();
 
-  /// The hole that keeps the owner of the chain [start] begins unread: the
-  /// start itself when it is a hole, or the hole on an attached chain's
-  /// parent's chain. Null when the owner was read, or there is none.
-  ObjectId? _ownerUnreadAt(ObjectId? start) => switch (start) {
-    null => null,
-    _ when _holes.contains(start) => start,
-    _ => _ownerUnreadBy[start],
-  };
+  /// The trajectory the chain [start] begins belongs to: a decision's chain
+  /// belongs to its proposal's.
+  _TrajectoryOwner _trajectoryOwnerAt(ObjectId? start) =>
+      switch (_ownerAt(start)) {
+        _DecisionChain(:final trajectoryOwner) => trajectoryOwner,
+        final _TrajectoryOwner owner => owner,
+      };
 
   /// Closes what a `mission-ended` or `trajectory-closed` with [body] names.
   /// Whether [kind] is one of them.
@@ -820,18 +810,20 @@ final class LogbookService {
     }
   }
 
-  /// Why [user] may not extend a chain [trajectory] owns; null when it may,
-  /// or no trajectory owns it. Ownership first, so only the chain's owner is
-  /// told its mission or trajectory.
-  String? _owned(UserId user, _Trajectory? trajectory) => switch (trajectory) {
-    null => null,
-    _ when trajectory.loopUser != user => 'not-owner',
-    _ when _endedMissions.contains(trajectory.mission) =>
-      'mission-ended ${trajectory.mission.hex}',
-    _ when _closedTrajectories.contains(trajectory.id) =>
-      'trajectory-closed ${trajectory.id.hex}',
-    _ => null,
-  };
+  /// Why [user] may not extend a chain [trajectory] owns; null when it may.
+  /// Ownership first, so only the chain's owner is told its mission or
+  /// trajectory.
+  WriteRefusal? _owned(UserId user, _Trajectory trajectory) =>
+      switch (trajectory) {
+        _ when trajectory.loopUser != user => const RefusedWithoutDetail(
+          .notOwner,
+        ),
+        _ when _endedMissions.contains(trajectory.mission) =>
+          RefusedMissionEnded(trajectory.mission.asObjectId),
+        _ when _closedTrajectories.contains(trajectory.id) =>
+          RefusedTrajectoryClosed(trajectory.id.asObjectId),
+        _ => null,
+      };
 
   /// Why [user] may not extend the decision chain on [proposal]; null when it
   /// may. Until a take, the chain is the airlock's: any user the sender table
@@ -839,10 +831,10 @@ final class LogbookService {
   /// cannot read who sent one. A trajectory closing never freezes it, so the
   /// airlock can always end it. Another decision on it ([decides]) is a
   /// second decision on [proposal].
-  String? _extendDecision(UserId user, bool decides, ObjectId proposal) {
-    if (decides) return 'decided-again ${proposal.hex}';
+  WriteRefusal? _extendDecision(UserId user, bool decides, ObjectId proposal) {
+    if (decides) return RefusedDecidedAgain(proposal);
     if (!_senders.allows(user, OwnershipKind.decisionOnAction.kind)) {
-      return 'not-owner';
+      return const RefusedWithoutDetail(.notOwner);
     }
     return null;
   }
@@ -855,36 +847,41 @@ final class LogbookService {
   /// hole after the
   /// entry may be a decision on it whose bytes are lost, so none is accepted
   /// until the hole's bytes are sent again.
-  String? _refuseDecision(DecisionBody decision) {
+  WriteRefusal? _refuseDecision(DecisionBody decision) {
     final proposal = decision.proposal;
-    if (!_entries.containsKey(proposal)) return 'unknown ${proposal.hex}';
-    // Null for an entry the logbook holds on no chain (no header): a deny
-    // may still attach to it; an Allow, needing a trajectory, may not.
-    final start = _chainOf[proposal];
+    if (!_entries.containsKey(proposal)) return RefusedUnknown(proposal);
     if (_decisionOn.containsKey(proposal)) {
-      return 'decided-again ${proposal.hex}';
+      return RefusedDecidedAgain(proposal);
     }
-    // An entry on a decision chain (the decision, or what follows it) is
-    // that chain's proposal, decided already.
-    if (_proposalOf[start] case final decided?) {
-      return 'decided-again ${decided.hex}';
+    // No chain for an entry the logbook holds with no header: a deny may
+    // still attach to it; an Allow, needing a trajectory, may not.
+    final owner = _ownerAt(_chainOf[proposal]);
+    switch (owner) {
+      // An entry on a decision chain (the decision, or what follows it) is
+      // that chain's proposal, decided already.
+      case _DecisionChain(proposal: final decided):
+        return RefusedDecidedAgain(decided);
+      // Whether a trajectory owns the chain waits on bytes that are lost.
+      case _OwnerUnread(:final hole):
+        return RefusedHole(hole);
+      case _NoTrajectory() || _OwnedByTrajectory():
     }
-    // Whether a trajectory owns the chain waits on bytes that are lost.
-    if (_ownerUnreadAt(start) case final hole?) return 'hole ${hole.hex}';
     // Before any final word: a later hole may be a decision on it.
     final at = _position[proposal]!;
     for (final hole in _holes) {
-      if (_position[hole]! > at) return 'hole ${hole.hex}';
+      if (_position[hole]! > at) return RefusedHole(hole);
     }
     // A deny dispatches nothing, so it needs no trajectory, open or not.
     if (decision.head case AllowHead()) {
-      final trajectory = _trajectoryOf[start];
-      if (trajectory == null) return 'parent-unowned';
-      if (_endedMissions.contains(trajectory.mission)) {
-        return 'mission-ended ${trajectory.mission.hex}';
-      }
-      if (_closedTrajectories.contains(trajectory.id)) {
-        return 'trajectory-closed ${trajectory.id.hex}';
+      if (owner case _OwnedByTrajectory(:final trajectory)) {
+        if (_endedMissions.contains(trajectory.mission)) {
+          return RefusedMissionEnded(trajectory.mission.asObjectId);
+        }
+        if (_closedTrajectories.contains(trajectory.id)) {
+          return RefusedTrajectoryClosed(trajectory.id.asObjectId);
+        }
+      } else {
+        return const RefusedWithoutDetail(.parentUnowned);
       }
     }
     return null;
@@ -893,17 +890,18 @@ final class LogbookService {
   /// Why [header], sent by [user], breaks a trajectory's ownership; null when it
   /// does not. Called before the tip check, so a previous entry is one the
   /// logbook holds but not necessarily its chain's tip.
-  String? _ownership(UserId user, _Header header, Uint8List request) {
+  WriteRefusal? _ownership(UserId user, _Header header, Uint8List request) {
     final body = _bodyOf(request);
     final kind = header.kind;
-    String? owned(_Trajectory? trajectory) => _owned(user, trajectory);
     final ownership = OwnershipKind.of(kind);
-    final unreadableBody = switch (ownership) {
+    final WriteRefusal? unreadableBody = switch (ownership) {
       OwnershipKind.missionEnded =>
-        _MissionId.missionEndedIn(body) == null ? 'mission-ended-body' : null,
+        _MissionId.missionEndedIn(body) == null
+            ? const RefusedWithoutDetail(.missionEndedBody)
+            : null,
       OwnershipKind.trajectoryClosed =>
         _TrajectoryId.trajectoryClosedIn(body) == null
-            ? 'trajectory-closed-body'
+            ? const RefusedWithoutDetail(.trajectoryClosedBody)
             : null,
       // No sender may send a `users-assigned-uids`: the table refuses it.
       OwnershipKind.usersAssignedToTrajectory ||
@@ -916,40 +914,46 @@ final class LogbookService {
     final DecisionBody? decision;
     if (decides) {
       decision = DecisionBody.parse(body);
-      if (decision == null) return 'decision-body';
+      if (decision == null) return const RefusedWithoutDetail(.decisionBody);
     } else {
       decision = null;
     }
     final assigns = ownership == OwnershipKind.usersAssignedToTrajectory;
     final outcome = kind == Kind.outcomeOfProposedAction;
     if (header.previous case final previous?) {
-      if (assigns) return 'users-assigned-not-root';
-      final start = _chainOf[previous];
-      if (_proposalOf[start] case final proposal?) {
-        return _extendDecision(user, decides, proposal);
-      }
-      // Who may extend it, and whether it is a decision chain, waits on
-      // bytes that are lost.
-      if (_ownerUnreadAt(start) case final hole?) return 'hole ${hole.hex}';
-      if (decides) return 'decision-not-root';
-      // An outcome extends a decision's chain, through its owner, or
-      // nothing.
-      if (outcome) return 'outcome-not-root';
-      return owned(_trajectoryOf[start]);
+      if (assigns) return const RefusedWithoutDetail(.usersAssignedNotRoot);
+      return switch (_ownerAt(_chainOf[previous])) {
+        _DecisionChain(:final proposal) => _extendDecision(
+          user,
+          decides,
+          proposal,
+        ),
+        // Who may extend it, and whether it is a decision chain, waits on
+        // bytes that are lost.
+        _OwnerUnread(:final hole) => RefusedHole(hole),
+        _ when decides => const RefusedWithoutDetail(.decisionNotRoot),
+        // An outcome extends a decision's chain, through its owner, or
+        // nothing.
+        _ when outcome => const RefusedWithoutDetail(.outcomeNotRoot),
+        _OwnedByTrajectory(:final trajectory) => _owned(user, trajectory),
+        _NoTrajectory() => null,
+      };
     }
     if (assigns) {
       return _refuseUsersAssigned(body);
     }
     if (decision != null) return _refuseDecision(decision);
-    if (outcome) return 'outcome-not-root';
+    if (outcome) return const RefusedWithoutDetail(.outcomeNotRoot);
     if (!_attaching.contains(kind)) return null;
     final parent = _parentIn(body);
-    if (parent == null) return 'no-parent';
+    if (parent == null) return const RefusedWithoutDetail(.noParent);
     final start = _chainOf[parent];
-    if (start == null) return 'unknown ${parent.hex}';
-    if (_ownerUnreadAt(start) case final hole?) return 'hole ${hole.hex}';
-    final trajectory = _trajectoryOf[start];
-    return trajectory == null ? 'parent-unowned' : owned(trajectory);
+    if (start == null) return RefusedUnknown(parent);
+    return switch (_trajectoryOwnerAt(start)) {
+      _OwnerUnread(:final hole) => RefusedHole(hole),
+      _NoTrajectory() => const RefusedWithoutDetail(.parentUnowned),
+      _OwnedByTrajectory(:final trajectory) => _owned(user, trajectory),
+    };
   }
 
   /// Why a `users-assigned-to-trajectory` with [body] cannot root a
@@ -960,33 +964,36 @@ final class LogbookService {
   /// either. Under a `one-user:` line, both users must be that one user,
   /// and its own trajectories may share it; any other open trajectory still
   /// keeps its users to itself.
-  String? _refuseUsersAssigned(Uint8List body) {
+  WriteRefusal? _refuseUsersAssigned(Uint8List body) {
     final a = _UsersAssigned.parse(body);
-    if (a == null) return 'users-assigned-body';
+    if (a == null) return const RefusedWithoutDetail(.usersAssignedBody);
     if (_trajectories.containsKey(a.trajectory)) {
-      return 'users-assigned-again ${a.trajectory.hex}';
+      return RefusedUsersAssignedAgain(a.trajectory.asObjectId);
     }
     // A trajectory can be closed before its users are assigned.
     if (_closedTrajectories.contains(a.trajectory)) {
-      return 'trajectory-closed ${a.trajectory.hex}';
+      return RefusedTrajectoryClosed(a.trajectory.asObjectId);
     }
     if (_endedMissions.contains(a.mission)) {
-      return 'mission-ended ${a.mission.hex}';
+      return RefusedMissionEnded(a.mission.asObjectId);
     }
+    // Every name below is one word: _UsersAssigned.parse matched each
+    // against _user, and the sender table splits its lines on spaces. So
+    // each refusal's `named` is never null.
     final loopUser = _uid(a.loopUser);
-    if (loopUser == null) return 'no-user ${a.loopUser}';
+    if (loopUser == null) return RefusedNoUser.named(a.loopUser)!;
     final suit = _uid(a.suit);
-    if (suit == null) return 'no-user ${a.suit}';
+    if (suit == null) return RefusedNoUser.named(a.suit)!;
     // The line's user, looked up as the assignment's are, so both sides of
     // the comparison come from one lookup.
     final oneName = _senders._oneUser;
     final one = oneName == null ? null : _uid(oneName);
-    if (oneName != null && one == null) return 'no-user $oneName';
+    if (oneName != null && one == null) return RefusedNoUser.named(oneName)!;
     if (one != null) {
-      if (loopUser != one) return 'not-one-user ${a.loopUser}';
-      if (suit != one) return 'not-one-user ${a.suit}';
+      if (loopUser != one) return RefusedNotOneUser.named(a.loopUser)!;
+      if (suit != one) return RefusedNotOneUser.named(a.suit)!;
     } else if (loopUser == suit) {
-      return 'in-use ${a.suit}';
+      return RefusedInUse.named(a.suit)!;
     }
     for (final open in _trajectories.values) {
       if (_endedMissions.contains(open.mission) ||
@@ -998,8 +1005,8 @@ final class LogbookService {
       // users to itself.
       if (one != null && open.loopUser == one && open.suit == one) continue;
       final inUse = {open.loopUser, open.suit};
-      if (inUse.contains(loopUser)) return 'in-use ${a.loopUser}';
-      if (inUse.contains(suit)) return 'in-use ${a.suit}';
+      if (inUse.contains(loopUser)) return RefusedInUse.named(a.loopUser)!;
+      if (inUse.contains(suit)) return RefusedInUse.named(a.suit)!;
     }
     return null;
   }
@@ -1041,9 +1048,9 @@ final class LogbookService {
         request.add(chunk);
       }
       final answer = tooLarge
-          ? 'refused too-large'
+          ? const RefusedWithoutDetail(.tooLarge)
           : _answer(reading, request.takeBytes());
-      socket.add(utf8.encode('${OneLine.of(answer)}\n'));
+      socket.add(utf8.encode('${answer.toLine()}\n'));
       await socket.close();
     } on SocketException {
       socket.destroy();
@@ -1054,73 +1061,73 @@ final class LogbookService {
   /// synchronous step, so no other request comes between the check and the
   /// add. A request whose user the kernel did not name is refused with why,
   /// which `WhyUnread` prints on one line.
-  String _answer(SocketUserReading reading, Uint8List request) {
+  WriteAnswer _answer(SocketUserReading reading, Uint8List request) {
     final header = _Header.parse(request);
-    if (header == null) return 'refused no-header';
-    final Kind(:name) = header.kind;
+    if (header == null) return const RefusedWithoutDetail(.noHeader);
+    final kind = header.kind;
     final UserId user;
     switch (reading) {
       case UserRead(user: final read):
         user = read;
       case Unread(:final why):
-        return 'refused kind $name for user unknown: $why';
+        return RefusedKindForUnreadUser(kind, '$why');
     }
-    if (!_senders.allows(user, header.kind)) {
-      return 'refused kind $name for user $user';
+    if (!_senders.allows(user, kind)) {
+      // A UserId is within uid_t's 32 bits, so forUid is never null.
+      return RefusedKindForUser.forUid(kind, user.number)!;
     }
     final entry = ObjectId.of(request);
     if (_holes.contains(entry)) return _heal(request, entry);
-    if (_entries.containsKey(entry)) return 'refused duplicate ${entry.hex}';
+    if (_entries.containsKey(entry)) return RefusedDuplicate(entry);
     final previous = header.previous;
     if (previous != null && !_chainOf.containsKey(previous)) {
-      return 'refused unknown ${previous.hex}';
+      return RefusedUnknown(previous);
     }
     // Ownership before the tip, so a sender is only ever told the tip of a
     // chain it may extend.
-    if (_ownership(user, header, request) case final why?) {
-      return 'refused $why';
+    if (_ownership(user, header, request) case final refusal?) {
+      return refusal;
     }
     if (previous != null) {
       final start = _chainOf[previous]!;
       if (_tipOf[start] != previous) {
-        return 'refused not-tip ${_tipOf[start]!.hex}';
+        return RefusedNotTip(_tipOf[start]!);
       }
     }
     // After ownership, so a chain that is closed for good says so.
     if (previous != null) {
       if (_holeOn(_chainOf[previous]!) case final hole?) {
-        return 'refused hole ${hole.hex}';
+        return RefusedHole(hole);
       }
     }
     try {
       _added(logbook.addEntry(request), header, request);
-      if (OwnershipKind.of(header.kind) ==
-          OwnershipKind.usersAssignedToTrajectory) {
+      if (OwnershipKind.of(kind) == OwnershipKind.usersAssignedToTrajectory) {
         _recordUids(entry);
       }
-      return 'ok ${entry.hex}';
+      return EntryAdded(entry);
     } on FileSystemException catch (e) {
       // An add that failed keeping the object added nothing, but one that
       // failed writing the entry line may have left it in: read the chains
       // back rather than guess.
       _load();
-      return 'failed ${e.message}';
+      return WriteFailure(e.message);
     }
   }
 
   /// Keeps [request], the lost bytes of the hole [entry], and reads the
   /// logbook back with them. The entry went through every check when it was
   /// recorded, so none runs again, and no entry is added.
-  String _heal(Uint8List request, ObjectId entry) {
+  WriteAnswer _heal(Uint8List request, ObjectId entry) {
     try {
-      if (!logbook.keep(request)) return 'refused unknown ${entry.hex}';
+      if (!logbook.keep(request)) return RefusedUnknown(entry);
     } on FileSystemException catch (e) {
-      return 'failed ${e.message}';
+      return WriteFailure(e.message);
     } finally {
       _load();
       _reads?.added();
     }
-    return 'ok ${entry.hex}';
+    return EntryAdded(entry);
   }
 }
 
@@ -1246,7 +1253,10 @@ final class _ReaderView implements LogAsReaderSeesIt {
     id: entry,
     kind: header?.kind,
     previous: header?.previous,
-    trajectory: _service._trajectoryOf[_service._chainOf[entry]]?.id,
+    trajectory: switch (_service._trajectoryOwnerAt(_service._chainOf[entry])) {
+      _OwnedByTrajectory(:final trajectory) => trajectory.id,
+      _NoTrajectory() || _OwnerUnread() => null,
+    },
     bytes: bytes,
   );
 }
@@ -1326,6 +1336,9 @@ final class _TrajectoryId extends Sha256Name {
     null => null,
   };
 
+  /// The same 32 bytes as the [ObjectId] a write refusal names it by.
+  ObjectId get asObjectId => ObjectId.fromDigest(bytes)!;
+
   /// The trajectory a `trajectory-closed` entry's [body] names: a JSON object
   /// whose `trajectory` is a trajectory id. The rest of the body is the
   /// docking station's to read. Null when it names none.
@@ -1344,6 +1357,9 @@ final class _MissionId extends Sha256Name {
     final d? => _MissionId._(d),
     null => null,
   };
+
+  /// The same 32 bytes as the [ObjectId] a write refusal names it by.
+  ObjectId get asObjectId => ObjectId.fromDigest(bytes)!;
 
   /// The mission a `mission-ended` entry's [body] names: a JSON object whose
   /// `mission` is a mission id. The rest of the body is the docking
@@ -1386,6 +1402,50 @@ final class _Trajectory {
 
   /// Whether a `users-assigned-uids` gave [loopUser] and [suit].
   var uidsRecorded = false;
+}
+
+/// Who may extend a chain, as the logbook read it back, by the chain's
+/// start.
+sealed class _ChainOwner {
+  const _ChainOwner();
+}
+
+/// Which trajectory a chain belongs to: none, one, or one whose bytes are
+/// lost. An attached chain and a decision take this from their parent's
+/// chain, so it is never a decision's chain itself.
+sealed class _TrajectoryOwner extends _ChainOwner {
+  const _TrajectoryOwner();
+}
+
+/// No trajectory owns the chain: any user the table lets send a kind
+/// extends it.
+final class _NoTrajectory extends _TrajectoryOwner {
+  const _NoTrajectory();
+}
+
+/// The chain is [trajectory]'s: its loop user extends it while it is open.
+final class _OwnedByTrajectory extends _TrajectoryOwner {
+  const _OwnedByTrajectory(this.trajectory);
+
+  final _Trajectory trajectory;
+}
+
+/// Who owns the chain is in the lost bytes of [hole]: the chain's start
+/// itself, or an entry on the chain an attached chain's parent is on.
+final class _OwnerUnread extends _TrajectoryOwner {
+  const _OwnerUnread(this.hole);
+
+  final ObjectId hole;
+}
+
+/// The chain a decision on [proposal] starts: the airlock's to extend until
+/// a take, whatever [trajectoryOwner] says. It belongs to the trajectory of
+/// [proposal]'s chain, as [trajectoryOwner].
+final class _DecisionChain extends _ChainOwner {
+  const _DecisionChain(this.proposal, this.trajectoryOwner);
+
+  final ObjectId proposal;
+  final _TrajectoryOwner trajectoryOwner;
 }
 
 /// A `users-assigned-uids` entry's body, which the service writes itself:
