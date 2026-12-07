@@ -431,8 +431,9 @@ A `driver:` line names a driver's users and the systemd unit each runs in:
     driver: web-driver web-driver=intersyntactic-web-driver.service
     driver: file-driver-suit-3 file-driver-suit-3=file-driver@suit-3.service
 
-A user serves one driver, in one unit, so a table that names a user twice
-is refused. Several lines for one driver add up. The unit is read but not
+A user serves one driver, in one unit, and a unit runs one user, so a
+table that names a user or a unit twice is refused. A unit is letters,
+digits and `:_.@-` ending `.service`; a template's unit names its instance. Several lines for one driver add up. The unit is read but not
 yet checked: that comes with takes.
 
 - A `driver-process-serving` or `driver-process-stopped` whose body has no
@@ -449,6 +450,7 @@ yet checked: that comes with takes.
 - A `driver-reads:` line lets a driver's users `get` more kinds on the
   trajectories it is working on:
 
+      driver: chat-gpt-driver chat-gpt-driver=intersyntactic-chat-gpt-driver.service
       driver-reads: chat-gpt-driver model-request model-request-piece
 
   An entry of those kinds is theirs to `get` when it is on a chain an open

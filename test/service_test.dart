@@ -3288,6 +3288,12 @@ void main() {
         'driver: web 5003=a.socket\n',
         'driver: web 5003=-a.service\n',
         'driver: web 5003=a b.service\n',
+        r'driver: web 5003=a\x2db.service'
+            '\n',
+        'driver: web 5003=file-driver@.service\n',
+        // A unit runs one user.
+        'driver: web 5003=a.service 5004=a.service\n',
+        'driver: web 5003=a.service\ndriver: files 5004=a.service\n',
         'driver: web 65534=a.service\n',
         // A user serves one driver, in one unit.
         'driver: web 5003=a.service\ndriver: files 5003=b.service\n',

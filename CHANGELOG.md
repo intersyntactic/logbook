@@ -3,8 +3,10 @@
 ## 0.11.0
 
 - **`driver: <driver> <user>=<unit> …`.** Names a driver's users and the
-  systemd unit each runs in. A user serves one driver, in one unit: a table
-  naming a user twice is refused. The unit is read, not yet checked.
+  systemd unit each runs in. A user serves one driver, in one unit, and a
+  unit runs one user: a table naming either twice is refused, as is a
+  bare template (`file-driver@.service`). The unit is read, not yet
+  checked.
 - **Who may speak for a driver.** A `driver-process-serving` or
   `driver-process-stopped` whose body has no whole `driver <name>` first
   line is refused `driver-line`, and one from a user the `driver:` lines

@@ -349,10 +349,14 @@ final class SenderTable {
           if (unit == null) {
             throw FormatException('line ${n + 1}: $unitName is not a unit');
           }
-          // One driver and one unit a user: a user under two drivers could
-          // take or read for either, whatever unit it runs in.
+          // One driver and one unit a user, and one user a unit: a user under
+          // two drivers could take or read for either, whatever unit it runs
+          // in, and a unit two users share could not tell them apart.
           if (driverOf.containsKey(user)) {
             throw FormatException('line ${n + 1}: $name is named twice');
+          }
+          if (driverOf.values.any((u) => u.unit == unit)) {
+            throw FormatException('line ${n + 1}: $unit is named twice');
           }
           driverOf[user] = DriverUser._(driver, unit);
         }
@@ -501,20 +505,22 @@ final class DriverUser {
 }
 
 /// A systemd service unit a driver's user runs in, as a `driver:` line
-/// names it: letters, digits and `:_.@\-`, ending `.service`, at most 255
-/// bytes, and not starting with `-`.
+/// names it: letters, digits, `:`, `_`, `.`, `@` and `-`, not starting with
+/// `-`, ending `.service`, at most 255 bytes. A template's unit names its
+/// instance (`file-driver@suit-3.service`): no process runs in a bare
+/// template (`file-driver@.service`), so one is not a unit.
 final class DriverUnit {
   DriverUnit._(this.name);
 
   final String name;
 
-  static final _unit = RegExp(
-    r'^[A-Za-z0-9:_.@\\][A-Za-z0-9:_.@\\-]*\.service$',
-  );
+  static final _unit = RegExp(r'^[A-Za-z0-9:_.@][A-Za-z0-9:_.@-]*\.service$');
 
   /// [s] as a unit; null unless it is one.
   static DriverUnit? parse(String s) =>
-      s.length <= 255 && _unit.hasMatch(s) ? DriverUnit._(s) : null;
+      s.length <= 255 && _unit.hasMatch(s) && !s.endsWith('@.service')
+      ? DriverUnit._(s)
+      : null;
 
   @override
   bool operator ==(Object other) => other is DriverUnit && other.name == name;
