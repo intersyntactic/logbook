@@ -509,22 +509,23 @@ final class DriverUser {
 }
 
 /// A systemd service unit a driver's user runs in, as a `driver:` line
-/// names it: letters, digits, `:`, `_`, `.`, `@` and `-`, not starting with
-/// `-`, ending `.service`, at most 255 bytes. A template's unit names its
-/// instance (`file-driver@suit-3.service`): no process runs in a bare
+/// names it: a name, then `@` and an instance for a template's unit
+/// (`file-driver@suit-3.service`), then `.service`; at most 255 bytes. The
+/// name and instance are letters, digits, `:`, `_`, `.` and `-`, and the name
+/// is not empty and does not start with `-`. No process runs in a bare
 /// template (`file-driver@.service`), so one is not a unit.
 final class DriverUnit {
   DriverUnit._(this.name);
 
   final String name;
 
-  static final _unit = RegExp(r'^[A-Za-z0-9:_.@][A-Za-z0-9:_.@-]*\.service$');
+  static final _unit = RegExp(
+    r'^[A-Za-z0-9:_.][A-Za-z0-9:_.-]*(@[A-Za-z0-9:_.-]+)?\.service$',
+  );
 
   /// [s] as a unit; null unless it is one.
   static DriverUnit? parse(String s) =>
-      s.length <= 255 && _unit.hasMatch(s) && !s.endsWith('@.service')
-      ? DriverUnit._(s)
-      : null;
+      s.length <= 255 && _unit.hasMatch(s) ? DriverUnit._(s) : null;
 
   @override
   bool operator ==(Object other) => other is DriverUnit && other.name == name;

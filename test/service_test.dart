@@ -3315,6 +3315,9 @@ void main() {
         r'driver: web 5003=a\x2db.service'
             '\n',
         'driver: web 5003=file-driver@.service\n',
+        'driver: web 5003=@worker.service\n',
+        'driver: web 5003=a@b@c.service\n',
+        'driver: web 5003=.service\n',
         // A unit runs one user.
         'driver: web 5003=a.service 5004=a.service\n',
         'driver: web 5003=a.service\ndriver: files 5004=a.service\n',

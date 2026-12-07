@@ -432,9 +432,10 @@ A `driver:` line names a driver's users and the systemd unit each runs in:
     driver: file-driver-suit-3 file-driver-suit-3=file-driver@suit-3.service
 
 A user serves one driver, in one unit, and a unit runs one user, so a
-table that names a user or a unit twice is refused. A unit is letters,
-digits and `:_.@-`, not starting with `-`, ending `.service`; a
-template's unit names its instance. Several lines for one driver add up.
+table that names a user or a unit twice is refused. A unit is a name,
+then `@` and an instance for a template's unit, then `.service`. The name
+and instance are letters, digits and `:_.-`, and the name is not empty and
+doesn't start with `-`. Several lines for one driver add up.
 The logbook doesn't yet check that a sender runs in its unit: that comes
 with takes.
 
