@@ -336,7 +336,9 @@ WhatsApp translator's answer would then be refused `not-tip`. An
 `extends:` line says which kinds an entry of one kind may follow:
 
     extends: whatsapp-translated whatsapp-event
-    extends: mission-ended - docking-station-set-up mission-ended trajectory-closed
+    extends: turn - turn
+
+(These lines show the syntax; each program's real lines are its own.)
 
 An entry that names a previous entry on a chain no trajectory owns is
 refused `kind-may-not-follow` unless a line lets its kind
