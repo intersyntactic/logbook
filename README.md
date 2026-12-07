@@ -342,8 +342,9 @@ follow that entry's kind. That holds for every kind: one no line names may
 not extend such a chain at all, so every kind that does needs a line. The
 check is on the entry named as previous, never the chain's first entry, so
 an answer above can't be followed by a second one: no line lets anything
-follow `whatsapp-translated`. `started`, the service's own entry, can be
-named as a previous kind, and its chain takes only what a line allows.
+follow `whatsapp-translated`. Nothing may follow `started`, the service's
+own entry: the service writes each one after the last whether or not it is
+still the chain's tip, so a table naming `started` is refused.
 
 `-` among the kinds lets the kind be a root too. A kind a line names
 without `-` is refused `kind-may-not-be-root` as a root, so an answer with
@@ -353,11 +354,12 @@ are roots, so a line naming one of them without `-` would refuse every one.
 Several lines for one kind add up.
 
 Chains a trajectory owns, attached chains and decisions' chains keep their
-own rules above, which no line changes. A table may not name
+own rules above, which no line changes: an attaching kind's root attaches
+whatever a line says about it. A table may not name
 `users-assigned-to-trajectory`, `users-assigned-uids`,
 `airlock-decision-on-action`, `outcome-of-proposed-action` or the read
-records on an `extends:` or `once:` line: where those go is the service's
-to say.
+records anywhere on an `extends:` or `once:` line: where those go is the
+service's to say.
 
 ### One of a kind
 

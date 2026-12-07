@@ -139,8 +139,10 @@ enum OwnershipKind {
 /// one needs a line. A kind no line names on the left may be a root freely:
 /// `driver-pool-serving`, `driver-pool-stopped` and
 /// `driver-version-expected`, say, are roots, and a line naming one of them
-/// without `-` would refuse every one. Chains a trajectory owns, and
-/// decisions' chains, keep their own rules, which no line changes.
+/// without `-` would refuse every one. Chains a trajectory owns, attached
+/// chains (an attaching root included) and decisions' chains keep their own
+/// rules, which no line changes. `started` and the kinds the service places
+/// may not be named on either side.
 ///
 /// A line `once: <kinds>` lets the logbook hold one entry of each of those
 /// kinds: a second, with other bytes, is refused `once-kind-again <first>`.
@@ -280,16 +282,20 @@ final class SenderTable {
             root = true;
             continue;
           }
-          // `started` among them: the service's own entries can be followed.
           final before = Kind.read(word);
           if (before == null) {
             throw FormatException('line ${n + 1}: $word is not a kind');
+          }
+          // The service writes each `started` after the last whether or not
+          // it is still the tip, so nothing else may follow one.
+          if (before == Kind.started || _placedByService(before)) {
+            throw FormatException('line ${n + 1}: $word cannot be listed');
           }
           previous.add(before);
         }
         final line = _MayFollow(previous, mayBeRoot: root);
         mayFollow[kind] = switch (mayFollow[kind]) {
-          final earlier? => earlier.and(line),
+          final earlier? => earlier.plus(line),
           null => line,
         };
         continue;
@@ -384,9 +390,9 @@ final class _MayFollow {
   final Set<Kind> previous;
   final bool mayBeRoot;
 
-  /// This line and [other], a later one for the same kind: either's kinds,
-  /// and a root if either allows one.
-  _MayFollow and(_MayFollow other) => _MayFollow({
+  /// This line widened by [other], a later one for the same kind: either's
+  /// kinds, and a root if either allows one.
+  _MayFollow plus(_MayFollow other) => _MayFollow({
     ...previous,
     ...other.previous,
   }, mayBeRoot: mayBeRoot || other.mayBeRoot);
@@ -1079,8 +1085,9 @@ final class LogbookService {
     }
     if (decision != null) return _refuseDecision(decision);
     if (outcome) return const RefusedWithoutDetail(.outcomeNotRoot);
-    if (_senders.refuseRoot(kind) case final refusal?) return refusal;
-    if (!_attaching.contains(kind)) return null;
+    // An attaching root starts a chain its parent's trajectory owns, which
+    // the attach rules below govern, never an `extends:` line.
+    if (!_attaching.contains(kind)) return _senders.refuseRoot(kind);
     final parent = _parentIn(body);
     if (parent == null) return const RefusedWithoutDetail(.noParent);
     final start = _chainOf[parent];

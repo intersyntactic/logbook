@@ -18,7 +18,14 @@
   be its first.
 - A table naming `users-assigned-to-trajectory`, `users-assigned-uids`,
   `airlock-decision-on-action`, `outcome-of-proposed-action` or a read
-  record on an `extends:` or `once:` line is refused.
+  record anywhere on an `extends:` or `once:` line is refused, as is one
+  naming `started` as a kind to follow. An attaching kind's root attaches
+  whatever a line says of it.
+- **Fixed: nothing but the service may follow a `started` entry.** Before,
+  any sender could extend the `started` chain; the service writes each
+  `started` after the last whether or not it is still the tip, so the next
+  restart's `started` was not linked on reload, and its sender table's
+  `attaching:` kinds were never read back.
 - **Breaking: these rules hold from a logbook's first entry.** A deployment
   moving to them starts a fresh logbook, as 0.9.0's dispatch rules already
   do.
@@ -28,7 +35,7 @@
 - **Breaking:** is_logbook_format ^0.4.0, where `driver-release-expected`
   is `driver-version-expected`, `wrong-release` is `wrong-version`, and the
   dispatch marker kind is gone.
-- **The code hash changes**: `7e181d0af131b3626b83cff851271be040cbad052387c3f3e8ba22cd7ad0a24c`.
+- **The code hash changes**: `893439e2f77875a49f64274cded66ab12468196c946780bf0604ff4b10fb7350`.
 
 ## 0.9.0
 

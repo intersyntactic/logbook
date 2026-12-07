@@ -2460,6 +2460,29 @@ void main() {
     });
 
     test(
+      'an attaching root attaches whatever a line says of its kind',
+      () async {
+        await service.close();
+        // The line names reply-chunk without `-`: as an attaching root it is
+        // still the attach rules' to judge, never refused as a root.
+        service = await start(
+          '$me $sends reply-chunk turn\n'
+          'attaching: reply-chunk\n'
+          'extends: reply-chunk whatsapp-event\n',
+        );
+        final assigned = ok(
+          await send(
+            socket,
+            'users-assigned-to-trajectory\n-\n'
+            '{"trajectory":"${'a1' * 32}","mission":"${'b1' * 32}",'
+            '"loopUser":"$me","suit":"9001"}',
+          ),
+        );
+        ok(await send(socket, 'reply-chunk\n-\n$assigned\nchunk'));
+      },
+    );
+
+    test(
       "the service's own started chain takes only what a line allows",
       () async {
         await restart('');
@@ -2524,6 +2547,14 @@ void main() {
         'extends: turn\n',
         'extends: turn not/a/kind\n',
         'extends: started -\n',
+        // Nor as a kind followed: `started` and every kind the service places.
+        'extends: turn started\n',
+        'extends: turn users-assigned-to-trajectory\n',
+        'extends: turn users-assigned-uids\n',
+        'extends: turn airlock-decision-on-action\n',
+        'extends: turn outcome-of-proposed-action\n',
+        'extends: turn read-accepted\n',
+        'extends: turn - read-refused\n',
         'once: users-assigned-to-trajectory\n',
         'once: airlock-decision-on-action\n',
         'once: read-refused\n',
