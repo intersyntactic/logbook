@@ -3450,6 +3450,20 @@ void main() {
         expect(await sendAs(web, take(late, web)), 'refused expired');
       });
 
+      test('a lost driver-version-expected after the latest readable one '
+          'refuses takes until it heals', () async {
+        final expectB = expectVersion('b' * 40);
+        final b = ok(await sendAs(airlock, expectB));
+        final d = await allowed();
+        File('${dir.path}/objects/${b.substring(0, 2)}/${b.substring(2)}')
+            .deleteSync();
+        await restart();
+        // The older readable entry expects a, which web runs.
+        expect(await sendAs(web, take(d, web)), 'refused hole $b');
+        ok(await sendAs(airlock, expectB));
+        expect(await sendAs(web, take(d, web)), 'refused wrong-version');
+      });
+
       test('expired comes before a hole, which only a lost decision '
           'answers', () async {
         final d = await allowed();

@@ -693,9 +693,10 @@ final class LogbookService {
   /// Every kind the logbook holds an entry of, for `once:`.
   final _kindsHeld = <Kind>{};
 
-  /// The version each driver's processes must run, as its latest
-  /// `driver-version-expected` says.
-  final _expectedVersion = <DriverName, DriverVersion>{};
+  /// The version each driver's processes must run, as its latest readable
+  /// `driver-version-expected` says, and that entry (see [_expectedFor]).
+  final _expectedVersion =
+      <DriverName, ({DriverVersion version, ObjectId entry})>{};
 
   /// The decision chains whose take nothing has followed yet.
   final _openTakes = <_DecisionChain>{};
@@ -1093,7 +1094,10 @@ final class LogbookService {
       _lastStarted = entry;
     } else if (ownership == OwnershipKind.driverVersionExpected) {
       if (DriverVersionExpectedBody.parse(body) case final expected?) {
-        _expectedVersion[expected.driver] = expected.version;
+        _expectedVersion[expected.driver] = (
+          version: expected.version,
+          entry: entry,
+        );
       }
     } else if (header.previous != null) {
       return;
@@ -1255,9 +1259,10 @@ final class LogbookService {
   /// [body]; null when it may. A take is the first extension of an `Allow`,
   /// by a user of the `Allow`'s driver. The tip is checked before the take is
   /// read, so a driver of several units that loses a race hears `not-tip`.
-  /// Past `valid-until` it is `expired`, whatever holes follow, so only a
-  /// lost decision answers `hole`. Then the sender must be the user's live
-  /// driver process, running the driver's expected version.
+  /// Past `valid-until` it is `expired`, whatever holes follow. Then the
+  /// sender must be the user's live driver process, running the driver's
+  /// expected version, which a hole after the latest readable one leaves
+  /// unknown (`hole`).
   WriteRefusal? _refuseTake(
     UserId user,
     ObjectId? previous,
@@ -1314,11 +1319,28 @@ final class LogbookService {
       DriverProcessRead(:final version) => version,
       DriverProcessUnread() => null,
     };
-    final expected = _expectedVersion[allow.driver];
+    final (version: expected, :lostAfter) = _expectedFor(allow.driver);
+    if (lostAfter != null) return RefusedHole(lostAfter);
     if (running == null || expected == null || !running.matches(expected)) {
       return const RefusedWithoutDetail(.wrongVersion);
     }
     return null;
+  }
+
+  /// The version [driver]'s processes must run, as its latest readable
+  /// `driver-version-expected` says, or null when there is none. A hole
+  /// after that entry may be a later one whose bytes are lost, so
+  /// `lostAfter` names the first such hole, and the version is not known.
+  ({DriverVersion? version, ObjectId? lostAfter}) _expectedFor(
+    DriverName driver,
+  ) {
+    final expected = _expectedVersion[driver];
+    final after = switch (expected) {
+      (version: _, :final entry) => _position[entry]!,
+      null => -1,
+    };
+    final lost = _holes.where((hole) => _position[hole]! > after);
+    return (version: expected?.version, lostAfter: lost.firstOrNull);
   }
 
   /// Why [process], sent by [user], is not [user]'s live driver process;

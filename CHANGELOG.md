@@ -24,7 +24,8 @@
 - **`driver-version-expected`** is read: a body that isn't one is refused
   `driver-version-expected-body`, one that isn't a root `kind-may-not-follow`,
   and the latest for a driver is the version
-  its takes must run.
+  its takes must run. A hole after the latest readable one may be a later
+  one, so a take is refused `hole` until it heals.
 - **`driver-reads:` outlives close** while a take of an `Allow` to the
   driver on that trajectory has nothing after it.
 - `take` and `driver-version-expected` are ownership kinds, and no
