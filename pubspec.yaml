@@ -21,7 +21,7 @@ dev_dependencies:
 dependency_overrides:
   # TEMPORARY until pub.dev's listing serves 0.5.2; remove before the PR.
   is_logbook_format:
-    path: ../logbook_format
+    path: /private/tmp/claude-501/-Users-nick-git-orgs-intersyntactic-logbook/d91a280d-5181-4276-a96e-cd4472a95bb6/scratchpad/deps/logbook_format
   # TEMPORARY until is_driver_version_check 0.5.0 is published; remove before the PR.
   is_driver_version_check:
-    path: ../driver_release_check
+    path: /private/tmp/claude-501/-Users-nick-git-orgs-intersyntactic-logbook/d91a280d-5181-4276-a96e-cd4472a95bb6/scratchpad/deps/driver_version_check
