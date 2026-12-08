@@ -1038,6 +1038,34 @@ final class LogbookService {
     _reads?.added();
   }
 
+  /// What [entry], just linked after [previous], does to a decision chain's
+  /// take: a take as the first extension of an `Allow` hands the chain to its
+  /// user, and any entry after the take ends it.
+  void _advanceTake(
+    ObjectId entry,
+    ObjectId previous,
+    OwnershipKind? ownership,
+    Uint8List body,
+  ) {
+    final start = _chainOf[entry];
+    if (_ownerAt(start) case final _DecisionChain chain) {
+      final taken = chain.taken;
+      if (taken == null) {
+        if (ownership == OwnershipKind.take &&
+            previous == start &&
+            chain.allow != null) {
+          if (TakeBody.parse(body) case final take?) {
+            chain.taken = _Take(entry, take.user);
+            _openTakes.add(chain);
+          }
+        }
+      } else if (taken.open && previous == taken.entry) {
+        taken.open = false;
+        _openTakes.remove(chain);
+      }
+    }
+  }
+
   /// What [entry], just linked, does to who owns which chain: a
   /// `users-assigned-to-trajectory` root hands its chain to a trajectory, an
   /// attached root or a decision joins its parent's trajectory (a decision
@@ -1050,8 +1078,13 @@ final class LogbookService {
   void _own(ObjectId entry, _Header header, Uint8List bytes) {
     final body = _bodyOf(bytes);
     final kind = header.kind;
-    if (_close(kind, body)) return;
     final ownership = OwnershipKind.of(kind);
+    // Before anything that reads the kind, so every entry after a take ends
+    // it, whatever its kind.
+    if (header.previous case final previous?) {
+      _advanceTake(entry, previous, ownership, body);
+    }
+    if (_close(kind, body)) return;
     if (header.previous == null && SenderTable.writtenByService(kind)) {
       _ownerOf[entry] = const _ServiceChain();
     }
@@ -1062,25 +1095,7 @@ final class LogbookService {
       if (DriverVersionExpectedBody.parse(body) case final expected?) {
         _expectedVersion[expected.driver] = expected.version;
       }
-    } else if (header.previous case final previous?) {
-      // A take hands a decision's chain to its user; whatever follows the
-      // take ends it.
-      if (_ownerAt(_chainOf[entry]) case final _DecisionChain chain) {
-        final taken = chain.taken;
-        if (taken == null) {
-          if (ownership == OwnershipKind.take &&
-              previous == _chainOf[entry] &&
-              chain.allow != null) {
-            if (TakeBody.parse(body) case final take?) {
-              chain.taken = _Take(entry, take.user);
-              _openTakes.add(chain);
-            }
-          }
-        } else if (taken.open && previous == taken.entry) {
-          taken.open = false;
-          _openTakes.remove(chain);
-        }
-      }
+    } else if (header.previous != null) {
       return;
     } else if (ownership == OwnershipKind.decisionOnAction) {
       // Registered from its own body, so losing the bytes of the entry it
@@ -1463,6 +1478,9 @@ final class LogbookService {
     final outcome = kind == Kind.outcomeOfProposedAction;
     if (header.previous case final previous?) {
       if (assigns) return const RefusedWithoutDetail(.usersAssignedNotRoot);
+      if (ownership == OwnershipKind.driverVersionExpected) {
+        return const RefusedWithoutDetail(.kindMayNotFollow);
+      }
       final start = _chainOf[previous]!;
       return switch (_ownerAt(start)) {
         final _DecisionChain chain => _extendDecision(
@@ -1675,8 +1693,12 @@ final class LogbookService {
     } on FileSystemException catch (e) {
       // An add that failed keeping the object added nothing, but one that
       // failed writing the entry line may have left it in: read the chains
-      // back rather than guess.
+      // back rather than guess. A write that landed holds its process as
+      // one that answered `ok` would.
       _load();
+      if (process.approved && _entries.containsKey(entry)) {
+        _holdDriverProcess(user, process);
+      }
       return WriteFailure(e.message);
     }
   }

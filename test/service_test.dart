@@ -3597,6 +3597,25 @@ void main() {
         }
       });
 
+      test('a driver-version-expected is a root, even on a chain its sender '
+          'owns', () async {
+        await startWith(
+          table.replaceFirst(
+            '$web driver-process-serving',
+            '$web driver-version-expected driver-process-serving',
+          ),
+        );
+        final t = ok(await sendAs(web, take(await allowed(), web)));
+        expect(
+          await sendAs(
+            web,
+            'driver-version-expected\n$t\n'
+            'driver web\nversion ${'b' * 40}-${'c' * 12}\n',
+          ),
+          'refused kind-may-not-follow',
+        );
+      });
+
       test('the airlock ends an untaken Allow only once no take can '
           'land', () async {
         final d = await allowed();
@@ -3706,6 +3725,26 @@ void main() {
         ok(await sendAs(web, outcome(t, 'ran it')));
         expect(await getsAs(web, request), isFalse);
         await restart();
+        expect(await getsAs(web, request), isFalse);
+      });
+
+      test('an entry of any kind after a take ends it, one that closes '
+          'included', () async {
+        final closing = table.replaceFirst(
+          '$web driver-process-serving',
+          '$web trajectory-closed driver-process-serving',
+        );
+        await startWith(closing);
+        final d = await allowed();
+        final t = ok(await sendAs(web, take(d, web)));
+        ok(
+          await sendAs(
+            web,
+            'trajectory-closed\n$t\n{"trajectory":"$trajectory"}',
+          ),
+        );
+        expect(await getsAs(web, request), isFalse);
+        await startWith(closing);
         expect(await getsAs(web, request), isFalse);
       });
     });

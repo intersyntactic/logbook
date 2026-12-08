@@ -60,8 +60,14 @@ void main() {
 
   // GitHub's runners have systemd and passwordless sudo; a developer's
   // machine may not, but CI never skips it.
-  final canStartUnits =
-      Process.runSync('sudo', ['-n', 'systemd-run', '--version']).exitCode == 0;
+  bool canStartUnits;
+  try {
+    canStartUnits =
+        Process.runSync('sudo', ['-n', 'systemd-run', '--version']).exitCode ==
+        0;
+  } on ProcessException {
+    canStartUnits = false;
+  }
   final onCi = Platform.environment['GITHUB_ACTIONS'] == 'true';
 
   test(
@@ -97,11 +103,10 @@ void main() {
       final peer = await nextPeer();
       addTearDown(peer.destroy);
 
-      final reading = driverProcessFromKernel(peer);
-
-      if (reading is! DriverProcessRead) {
-        fail('read nothing: ${(reading as DriverProcessUnread).reason}');
-      }
+      final reading = switch (driverProcessFromKernel(peer)) {
+        final DriverProcessRead read => read,
+        DriverProcessUnread(:final reason) => fail('read nothing: $reason'),
+      };
       addTearDown(reading.process.close);
       expect(
         reading.version.matches(DriverVersion.parseExpected('$sha-$digest')!),
