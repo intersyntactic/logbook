@@ -3661,6 +3661,31 @@ void main() {
         },
       );
 
+      // A deploy's probe leans on this: a driver user with no Allow ever
+      // subscribes from inside its unit only if the kernel reads that unit.
+      test('a driver user subscribes to decision chains only from inside its '
+          'unit, Allow or none', () async {
+        const kinds = 'airlock-decision-on-action';
+        expect(await subscribeAs(files, 'subscribe $kinds from start'), []);
+        unitOf[files] = 'file-driver@suit-4.service';
+        expect(
+          await subscribeAs(files, 'subscribe $kinds from start'),
+          'refused not-granted $kinds',
+        );
+        unitOf[files] = 'file-driver@suit-3.service';
+        readable = false;
+        expect(
+          await subscribeAs(files, 'subscribe $kinds from start'),
+          'refused not-granted $kinds',
+        );
+        readable = true;
+        ended.add(pid);
+        expect(
+          await subscribeAs(files, 'subscribe $kinds from start'),
+          'refused not-granted $kinds',
+        );
+      });
+
       test('an open take keeps driver-reads: past close, until its '
           'outcome', () async {
         final d = await allowed();
