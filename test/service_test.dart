@@ -3666,7 +3666,10 @@ void main() {
       test('a driver user subscribes to decision chains only from inside its '
           'unit, Allow or none', () async {
         const kinds = 'airlock-decision-on-action';
-        expect(await subscribeAs(files, 'subscribe $kinds from start'), []);
+        expect(
+          await subscribeAs(files, 'subscribe $kinds from start'),
+          <String>[],
+        );
         unitOf[files] = 'file-driver@suit-4.service';
         expect(
           await subscribeAs(files, 'subscribe $kinds from start'),

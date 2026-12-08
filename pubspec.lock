@@ -156,9 +156,10 @@ packages:
   is_driver_version_check:
     dependency: "direct main"
     description:
-      path: "/private/tmp/claude-501/-Users-nick-git-orgs-intersyntactic-logbook/d91a280d-5181-4276-a96e-cd4472a95bb6/scratchpad/deps/driver_version_check"
-      relative: false
-    source: path
+      name: is_driver_version_check
+      sha256: "7aad795a66646c27658f854ec94d4aa91f67fdc75b47604e78ddbe33f7985b76"
+      url: "https://pub.dev"
+    source: hosted
     version: "0.5.0"
   is_logbook_format:
     dependency: "direct main"
