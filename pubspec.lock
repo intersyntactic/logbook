@@ -156,16 +156,17 @@ packages:
   is_driver_version_check:
     dependency: "direct main"
     description:
-      path: "../driver_release_check"
-      relative: true
+      path: "/private/tmp/claude-501/-Users-nick-git-orgs-intersyntactic-logbook/d91a280d-5181-4276-a96e-cd4472a95bb6/scratchpad/deps/driver_version_check"
+      relative: false
     source: path
     version: "0.5.0"
   is_logbook_format:
     dependency: "direct main"
     description:
-      path: "../logbook_format"
-      relative: true
-    source: path
+      name: is_logbook_format
+      sha256: "76a4bb28b868c49f51953760f20201733105c83f862ff93ce197897a90931dde"
+      url: "https://pub.dev"
+    source: hosted
     version: "0.5.2"
   is_unix_socket_user_check:
     dependency: "direct main"
