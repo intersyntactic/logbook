@@ -105,7 +105,11 @@ void main() {
     expect(Logbook.ownHash()!.hex, isNot(ownOnly.substring(0, 64)));
   });
 
-  for (final package in ['is_logbook_format', 'is_unix_socket_user_check']) {
+  for (final package in [
+    'is_driver_version_check',
+    'is_logbook_format',
+    'is_unix_socket_user_check',
+  ]) {
     test("the code hash covers $package's code", () {
       final command = readmeBlock('`dart pub get`:');
       final without = command.replaceFirst(RegExp(' $package(?=[ ;])'), '');

@@ -43,6 +43,8 @@
   only from a version slice directly under `system.slice` or
   `intersyntactic.slice`.
 - Depends on is_logbook_format ^0.5.2 and is_driver_version_check ^0.5.0.
+- **The code hash covers `is_driver_version_check`'s `lib/`**, which now
+  decides, like `is_unix_socket_user_check`, who the service lets write.
 
 ## 0.11.0
 
