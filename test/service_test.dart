@@ -3088,7 +3088,7 @@ void main() {
     DriverProcessReading readProcess(Socket _) {
       final unit = unitOf[user];
       if (!readable || unit == null) {
-        return const DriverProcessUnread('not read');
+        return const DriverProcessUnread(.notInAVersionSlice);
       }
       return DriverProcessRead.of(
         _FakeProcess(pid, ended, unknown),

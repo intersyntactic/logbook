@@ -31,12 +31,30 @@ final class DriverProcessRead extends DriverProcessReading {
   final UnitName unit;
 }
 
-/// No running process, unit and version could be read: [why] says what
-/// failed, for a log.
+/// No running process, unit and version could be read, for [reason].
 final class DriverProcessUnread extends DriverProcessReading {
-  const DriverProcessUnread(this.why);
+  const DriverProcessUnread(this.reason);
 
-  final String why;
+  final DriverProcessUnreadReason reason;
+}
+
+/// Why a [DriverProcessUnread] read nothing.
+enum DriverProcessUnreadReason {
+  /// Off Linux, or a kernel without `SO_PEERPIDFD`.
+  noPeerPidfd,
+
+  /// The kernel would not give the peer's pidfd.
+  pidfdUnreadable,
+
+  /// The pidfd says the peer had ended, or cannot say, before its cgroup
+  /// was read.
+  notRunning,
+
+  /// Running, but its cgroup is not a version slice with a service in it.
+  notInAVersionSlice,
+
+  /// It ended, or its pid changed hands, while its cgroup was read.
+  endedWhileRead,
 }
 
 /// One process's life, held so a later question about it is answered for
@@ -84,9 +102,9 @@ DriverProcessReading driverProcessFromKernel(Socket socket) {
     case PeerPidfdOpened(pidfd: final opened):
       pidfd = opened;
     case PeerPidfdUnsupported():
-      return const DriverProcessUnread('no SO_PEERPIDFD here');
-    case PeerPidfdUnreadable(:final error):
-      return DriverProcessUnread('no pidfd: $error');
+      return const DriverProcessUnread(.noPeerPidfd);
+    case PeerPidfdUnreadable():
+      return const DriverProcessUnread(.pidfdUnreadable);
   }
   final process = _KernelProcess(pidfd);
   final int pid;
@@ -95,7 +113,7 @@ DriverProcessReading driverProcessFromKernel(Socket socket) {
       pid = running;
     case Ended() || LifeUnknown():
       process.close();
-      return const DriverProcessUnread('not running');
+      return const DriverProcessUnread(.notRunning);
   }
   String? cgroup;
   try {
@@ -109,10 +127,10 @@ DriverProcessReading driverProcessFromKernel(Socket socket) {
       if (DriverProcessRead.of(process, version) case final read?) return read;
     }
     process.close();
-    return const DriverProcessUnread('not in a version slice');
+    return const DriverProcessUnread(.notInAVersionSlice);
   }
   process.close();
-  return const DriverProcessUnread('ended while read');
+  return const DriverProcessUnread(.endedWhileRead);
 }
 
 final class _KernelProcess implements DriverProcess {
