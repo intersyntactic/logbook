@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.12.0
+
+- **Takes.** A `take` is the first extension of an `Allow`, from a user of
+  its driver, and hands the decision's chain to that user. It is refused
+  `kind-may-not-be-root` or `kind-may-not-follow` anywhere else,
+  `not-a-user-of-the-driver`, `not-tip` (before anything about its body),
+  `take-body`, `take-user-not-sender`, `expired` (by the logbook's clock,
+  before any `hole`), `trajectory-closed` or `mission-ended`,
+  `not-in-the-driver-unit`, `taking-driver-process-alive` and
+  `wrong-version`.
+- **The unit check.** Takes, writes on a taken chain and a driver's users'
+  reads are accepted only from a process in the unit the user's `driver:`
+  line names, read from the kernel through `SO_PEERPIDFD`. The service
+  holds a pidfd for each driver user's live driver process, and no other
+  process of that user writes for it while that one is alive.
+- **Owner after a take.** Only the taking user's live driver process
+  extends a taken chain. Once the user leaves the driver, the airlock's
+  user may end the take instead.
+- **`not-yet`.** The airlock's first extension of an untaken `Allow` is
+  accepted only once the trajectory is closed, its mission ended, or the
+  logbook's clock is past `valid-until`.
+- **`driver-version-expected`** is read: a body that isn't one is refused
+  `driver-version-expected-body`, and the latest for a driver is the version
+  its takes must run.
+- **`driver-reads:` outlives close** while a take of an `Allow` to the
+  driver on that trajectory has nothing after it.
+- `take` and `driver-version-expected` are ownership kinds, and no
+  `extends:` or `once:` line may name `take`.
+- `LogbookService.start` takes `readDriverProcess` (the kernel's reader by
+  default) and `now` (the system clock by default).
+- Depends on is_logbook_format ^0.5.2 and is_driver_version_check.
+
 ## 0.11.0
 
 - **`driver: <driver> <user>=<unit> …`.** Names a driver's users and the

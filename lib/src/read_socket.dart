@@ -109,8 +109,8 @@ final class OneLine {
 /// What the read socket needs of the logbook: a view for each reader, and a
 /// way to record reads.
 abstract interface class ReadableLogbook {
-  /// The logbook as [reader] may see it.
-  LogAsReaderSeesIt viewFor(UserId reader);
+  /// The logbook as [reader], on the other end of [connection], may see it.
+  LogAsReaderSeesIt viewFor(UserId reader, Socket connection);
 
   /// Adds [read] to the logbook as an entry the service writes. False when
   /// it could not be added.
@@ -543,7 +543,7 @@ final class ReadSocket {
       case Unread(:final why):
         return refuse(null, UserUnknown(why));
     }
-    final view = _logbook.viewFor(user);
+    final view = _logbook.viewFor(user, socket);
     switch (request.split(' ')) {
       case ['get', final hex] when ObjectId.parse(hex) != null:
         final entry = ObjectId.parse(hex)!;

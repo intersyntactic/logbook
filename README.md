@@ -411,7 +411,12 @@ starts a fresh logbook: none of an older logbook's chains carry across.
   entry and after close, since it dispatches nothing.
 - Until a take, only a user the table lets send decisions may extend a
   decision's chain (`refused not-owner` otherwise), and closing never
-  freezes it, so the airlock can always end it with an outcome.
+  freezes it, so the airlock can always end it with an outcome. Its first
+  extension of an `Allow` ends the `Allow` untaken, so it is accepted only
+  once no take can land: the trajectory closed, its mission ended, or the
+  logbook's clock past `valid-until`. Before that it is `refused not-yet`,
+  which is worth retrying. A deny's outcome waits on nothing. After a take
+  the chain is the taking user's (see Takes).
 - `outcome-of-proposed-action` extends a decision's chain and nothing else:
   as a root, or after any other entry, it is `refused outcome-not-root`.
 - A decision is refused `hole <id>` while a hole comes after the entry it
@@ -436,8 +441,8 @@ table that names a user or a unit twice is refused. A unit is a name,
 then `@` and an instance for a template's unit, then `.service`. The name
 and instance are letters, digits and `:_.-`, and the name is not empty and
 doesn't start with `-`. Several lines for one driver add up.
-The logbook doesn't yet check that a sender runs in its unit: that comes
-with takes.
+Takes, writes on a taken chain, and a driver's users' reads are checked
+against the unit (see Takes).
 
 - A `driver-process-serving` or `driver-process-stopped` whose body has no
   whole `driver <name>` first line is refused `driver-line`. One from a
@@ -456,9 +461,11 @@ with takes.
       driver: chat-gpt-driver chat-gpt-driver=intersyntactic-chat-gpt-driver.service
       driver-reads: chat-gpt-driver model-request model-request-piece
 
-  An entry of those kinds is theirs to `get` when it is on a chain an open
+  An entry of those kinds is theirs to `get` when it is on a chain a
   trajectory owns, and an `Allow` to their driver is on that trajectory,
-  until the trajectory is closed or its mission ended. Only `get`: the
+  until the trajectory is closed or its mission ended, or, if later, until
+  every take of an `Allow` to their driver there has an entry after it:
+  a take outlives close, and its driver may still need to read. Only `get`: the
   grant starts with the `Allow`, after the entries it covers, so a
   subscription that had already passed them could never send them, and a
   subscription for those kinds is refused `not-granted`. A line may not
@@ -466,8 +473,66 @@ with takes.
   driver alone, nor a kind that closes or assigns a trajectory, which is on
   no trajectory's chain, nor a driver no `driver:` line names.
 
+A driver's user reads by these two rules only from a process inside the
+unit its `driver:` line names. From anywhere else, an agent's program
+running as the same user say, they grant nothing.
+
 The table changes only when the service restarts, and a restart ends every
 subscription, so a user taken off a `driver:` line reads nothing more.
+
+### Takes
+
+A `take` is the first extension of an `Allow`, and after it the decision's
+chain belongs to the user that took it. Its body is exactly two lines,
+`user <uid>` and `nonce <32 hex>` (is_driver_version_check's `TakeBody`).
+The checks, in order:
+
+1. It names an `Allow` itself as previous: as a root it is `refused
+   kind-may-not-be-root`, and after anything else `refused
+   kind-may-not-follow`.
+2. The sender is a user of the `Allow`'s driver: `refused
+   not-a-user-of-the-driver` otherwise, which a deny, naming no driver,
+   always is.
+3. The `Allow` is still its chain's tip: `refused not-tip <tip>` otherwise.
+   So when two units of a driver race, the loser hears `not-tip` whatever
+   else is wrong with its take.
+4. Its body is a take body (`refused take-body`) naming the sender's own
+   uid (`refused take-user-not-sender`).
+5. The logbook's clock is not past `valid-until` (`refused expired`). This
+   comes before any hole, so only an `Allow` whose own bytes are lost
+   answers `hole`.
+6. The trajectory is open: `refused trajectory-closed <id>` or
+   `mission-ended <id>` otherwise.
+7. The sending process runs in the unit its user's `driver:` line names,
+   read from the kernel (its pidfd, then its cgroup, then the pidfd again).
+   Unreadable, elsewhere, or ended since it sent: `refused
+   not-in-the-driver-unit`.
+8. It is its user's live driver process. The logbook holds a pidfd for the
+   process each driver user last wrote from. While that process is alive,
+   or its life can't be read, any other process is `refused
+   taking-driver-process-alive`, which is worth retrying. Once it has ended,
+   the next process to write takes its place.
+9. It runs the version the latest `driver-version-expected` for the driver
+   names, read from its version slice: `refused wrong-version` otherwise,
+   and when no version is expected.
+
+After a take, only its user writes on the chain, from its live driver
+process: steps 7 and 8 again, so a second life of the unit can finish a
+dead life's take but never write over a live one's. A closed trajectory
+refuses no outcome of a take. Once no `driver:` line gives the user the
+driver any more, the user is `refused not-a-user-of-the-driver`, and the
+airlock's user may end the take instead. Anyone else is `refused
+not-owner`.
+
+`driver-version-expected` is a root of two lines, `driver <name>` and
+`version <sha>-<digest>` (`DriverVersionExpectedBody`), from whoever the
+table lets send it: `refused driver-version-expected-body` otherwise. The
+latest one for a driver holds.
+
+The pidfds live in memory, so after a restart a user's first take or write
+on a taken chain makes its process the live one. The kernel reader needs
+Linux 6.5 or later (`SO_PEERPIDFD`). Anywhere else nothing reads as in a
+unit, so every take is refused `not-in-the-driver-unit`.
 
 Who owns what is read back from the logbook on every start, so a restart
 refuses exactly what the service refused before it. Each attached chain is

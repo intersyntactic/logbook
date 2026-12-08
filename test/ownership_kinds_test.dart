@@ -21,6 +21,8 @@ void main() {
         'mission-ended',
         'trajectory-closed',
         'airlock-decision-on-action',
+        'take',
+        'driver-version-expected',
       ]);
     },
   );
@@ -38,9 +40,9 @@ void main() {
   test('lib/ names an ownership kind only inside OwnershipKind', () {
     final named = RegExp(
       r'(?<!\[)\bKind\.(usersAssignedToTrajectory|missionEnded|trajectoryClosed'
-      r'|airlockDecisionOnAction)\b'
+      r'|airlockDecisionOnAction|take|driverVersionExpected)\b'
       r"|'(users-assigned-to-trajectory|users-assigned-uids|mission-ended|trajectory-closed"
-      r"|airlock-decision-on-action)'",
+      r"|airlock-decision-on-action|take|driver-version-expected)'",
     );
     final outside = <String>[];
     var inside = 0;

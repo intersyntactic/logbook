@@ -51,8 +51,12 @@
 /// decision (a second is refused `decided-again <id>`). A deny may attach
 /// after the trajectory closes; an `Allow` may not. Until a take, only a user
 /// the sender table lets send decisions extends a decision's chain, and
-/// closing never freezes it. A [Kind.outcomeOfProposedAction] extends a
-/// decision's chain and nothing else. These hold from a logbook's first
+/// closing never freezes it; its first extension of an `Allow` waits until
+/// no take can land (`not-yet`). A [Kind.take] by a user of the `Allow`'s
+/// driver, from that user's live driver process in its unit, running the
+/// driver's expected version, hands the chain to that user. A
+/// [Kind.outcomeOfProposedAction] extends a decision's chain and nothing
+/// else. These hold from a logbook's first
 /// entry: a deployment that moves to
 /// them starts a fresh logbook rather than carrying older chains across.
 ///
@@ -71,11 +75,16 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
+import 'package:is_driver_version_check/is_driver_version_check.dart'
+    show DriverVersion, DriverVersionExpectedBody, TakeBody;
 import 'package:is_logbook_format/is_logbook_format.dart';
 import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
 
 import 'is_logbook.dart';
+import 'src/driver_process.dart';
 import 'src/read_socket.dart';
+
+export 'src/driver_process.dart';
 
 /// The kinds that decide who owns a chain: the only kinds whose body the
 /// service reads, and no sender table can list one as attaching (a decision
@@ -95,7 +104,15 @@ enum OwnershipKind {
 
   /// A decision attaches to the entry its body names, one per entry, and its
   /// chain is the airlock's to extend.
-  decisionOnAction;
+  decisionOnAction,
+
+  /// The first extension of an `Allow`, by a user of its driver, after which
+  /// the chain is that user's.
+  take,
+
+  /// The version a driver's processes must run for their takes to be
+  /// accepted; the latest one for a driver holds.
+  driverVersionExpected;
 
   static final _usersAssignedUids = Kind.parse('users-assigned-uids')!;
 
@@ -105,6 +122,8 @@ enum OwnershipKind {
     missionEnded => Kind.missionEnded,
     trajectoryClosed => Kind.trajectoryClosed,
     decisionOnAction => Kind.airlockDecisionOnAction,
+    take => Kind.take,
+    driverVersionExpected => Kind.driverVersionExpected,
   };
 
   /// [kind] as an ownership kind; null when it is a plain kind.
@@ -211,8 +230,11 @@ final class SenderTable {
   static bool _placedByService(Kind kind) => switch (OwnershipKind.of(kind)) {
     OwnershipKind.usersAssignedToTrajectory ||
     OwnershipKind.usersAssignedUids ||
-    OwnershipKind.decisionOnAction => true,
-    OwnershipKind.missionEnded || OwnershipKind.trajectoryClosed => false,
+    OwnershipKind.decisionOnAction ||
+    OwnershipKind.take => true,
+    OwnershipKind.missionEnded ||
+    OwnershipKind.trajectoryClosed ||
+    OwnershipKind.driverVersionExpected => false,
     null => kind == Kind.outcomeOfProposedAction || writtenByService(kind),
   };
 
@@ -379,9 +401,7 @@ final class SenderTable {
           // trajectory, so no line may widen it to another driver's. An
           // ownership kind's entries are on no trajectory's chain, so a
           // line naming one could never grant anything.
-          if (_placedByService(kind) ||
-              OwnershipKind.of(kind) != null ||
-              kind == Kind.take) {
+          if (_placedByService(kind) || OwnershipKind.of(kind) != null) {
             throw FormatException('line ${n + 1}: $word cannot be listed');
           }
           (driverReads[driver] ??= {}).add(kind);
@@ -621,6 +641,8 @@ final class LogbookService {
     this._server,
     this._uidOf,
     this._socketUserReader,
+    this._readDriverProcess,
+    this._now,
   );
 
   /// The largest request it reads, in bytes.
@@ -632,6 +654,14 @@ final class LogbookService {
   final ServerSocket _server;
   final UserId? Function(String user) _uidOf;
   final SocketUserReader _socketUserReader;
+
+  /// Reads the process on the other end of a socket, for takes, writes on a
+  /// taken chain, and a driver's user's reads.
+  final DriverProcessReader _readDriverProcess;
+
+  /// The logbook's clock, which alone decides whether an `Allow` is past its
+  /// `valid-until`.
+  final DateTime Function() _now;
   File? _readSocket;
   ServerSocket? _readServer;
 
@@ -692,6 +722,18 @@ final class LogbookService {
   /// Every kind the logbook holds an entry of, for `once:`.
   final _kindsHeld = <Kind>{};
 
+  /// The version each driver's processes must run, as its latest
+  /// `driver-version-expected` says.
+  final _expectedVersion = <DriverName, DriverVersion>{};
+
+  /// The decision chains whose take nothing has followed yet.
+  final _openTakes = <_DecisionChain>{};
+
+  /// Each driver user's live driver process: the one its last accepted take
+  /// or write on a taken chain came from. Kept in memory only, so after a
+  /// restart a user's first such write sets it again.
+  final _liveProcess = <UserId, DriverProcess>{};
+
   /// Users looked up since the chains were last read back.
   final _uids = <String, UserId?>{};
 
@@ -710,6 +752,10 @@ final class LogbookService {
   /// Throws a [StateError], and listens on neither, when
   /// [othersMayConnect] says users outside [readSocket]'s owner and group
   /// may connect to it once bound: [otherUsersMayConnect] by default.
+  ///
+  /// [readDriverProcess] reads the process on the other end of a socket, its
+  /// unit and version, from the running kernel by default. [now] is the
+  /// clock `valid-until` is judged by, the system's by default.
   static Future<LogbookService> start(
     Logbook logbook,
     SenderTable senders,
@@ -718,6 +764,8 @@ final class LogbookService {
     UserId? Function(String user) uidOf = _uidOfUser,
     SocketUserReader? socketUserReader,
     bool Function(File socket) othersMayConnect = otherUsersMayConnect,
+    DriverProcessReader readDriverProcess = driverProcessFromKernel,
+    DateTime Function() now = DateTime.now,
   }) async {
     final reader = socketUserReader ?? SocketUserReader();
     final service = LogbookService._(
@@ -727,6 +775,8 @@ final class LogbookService {
       await _bind(socket),
       uidOf,
       reader,
+      readDriverProcess,
+      now,
     );
     // Everything after the first bind fails into one place, which closes
     // what this start bound and only that: a read socket another service
@@ -816,6 +866,10 @@ final class LogbookService {
     await _server.close();
     await _readServer?.close();
     _reads?.close();
+    for (final process in _liveProcess.values) {
+      process.close();
+    }
+    _liveProcess.clear();
     for (final socket in [_socket, ?_readSocket]) {
       if (socket.existsSync()) socket.deleteSync();
     }
@@ -846,6 +900,8 @@ final class LogbookService {
     _decisionOn.clear();
     _allowedDrivers.clear();
     _kindsHeld.clear();
+    _expectedVersion.clear();
+    _openTakes.clear();
     _uids.clear();
     final entries = File('${logbook.dir.path}/entries');
     if (!entries.existsSync()) return;
@@ -885,6 +941,18 @@ final class LogbookService {
         ..suit = _uid(trajectory.names.suit);
     }
   }
+
+  /// Whether a take of an `Allow` to [driver] on [trajectory] has nothing
+  /// after it yet: its driver may still need to read, after close.
+  bool _hasOpenTake(_Trajectory trajectory, DriverName driver) =>
+      _openTakes.any(
+        (chain) =>
+            chain.driver == driver &&
+            switch (chain.trajectoryOwner) {
+              _OwnedByTrajectory(trajectory: final t) => t == trajectory,
+              _NoTrajectory() || _OwnerUnread() => false,
+            },
+      );
 
   /// Whether [trajectory] is still open: its mission not ended, itself not
   /// closed.
@@ -1019,7 +1087,29 @@ final class LogbookService {
     if (kind == Kind.started) {
       _attaching = SenderTable.attachingIn(body);
       _lastStarted = entry;
-    } else if (header.previous != null) {
+    } else if (ownership == OwnershipKind.driverVersionExpected) {
+      if (DriverVersionExpectedBody.parse(body) case final expected?) {
+        _expectedVersion[expected.driver] = expected.version;
+      }
+    } else if (header.previous case final previous?) {
+      // A take hands a decision's chain to its user; whatever follows the
+      // take ends it.
+      if (_ownerAt(_chainOf[entry]) case final _DecisionChain chain) {
+        final taken = chain.taken;
+        if (taken == null) {
+          if (ownership == OwnershipKind.take &&
+              previous == _chainOf[entry] &&
+              chain.allow != null) {
+            if (TakeBody.parse(body) case final take?) {
+              chain.taken = _Take(entry, take.user);
+              _openTakes.add(chain);
+            }
+          }
+        } else if (taken.open && previous == taken.entry) {
+          taken.open = false;
+          _openTakes.remove(chain);
+        }
+      }
       return;
     } else if (ownership == OwnershipKind.decisionOnAction) {
       // Registered from its own body, so losing the bytes of the entry it
@@ -1029,15 +1119,15 @@ final class LogbookService {
         :final head,
       )) {
         final trajectoryOwner = _trajectoryOwnerAt(_chainOf[proposal]);
-        final driver = switch (head) {
-          AllowHead(:final driver) => driver,
+        final allow = switch (head) {
+          final AllowHead allow => allow,
           DenyHead() => null,
         };
-        _ownerOf[entry] = _DecisionChain(proposal, trajectoryOwner, driver);
+        _ownerOf[entry] = _DecisionChain(proposal, trajectoryOwner, allow);
         _decisionOn.putIfAbsent(proposal, () => entry);
-        if ((trajectoryOwner, driver) case (
+        if ((trajectoryOwner, allow) case (
           _OwnedByTrajectory(:final trajectory),
-          final driver?,
+          AllowHead(:final driver),
         )) {
           (_allowedDrivers[trajectory.id] ??= {}).add(driver);
         }
@@ -1102,6 +1192,8 @@ final class LogbookService {
       case OwnershipKind.usersAssignedToTrajectory ||
           OwnershipKind.usersAssignedUids ||
           OwnershipKind.decisionOnAction ||
+          OwnershipKind.take ||
+          OwnershipKind.driverVersionExpected ||
           null:
         return false;
     }
@@ -1122,18 +1214,176 @@ final class LogbookService {
         _ => null,
       };
 
-  /// Why [user] may not extend the decision chain on [proposal]; null when it
-  /// may. Until a take, the chain is the airlock's: any user the sender table
-  /// in force lets send a decision, which a restart can read back where it
-  /// cannot read who sent one. A trajectory closing never freezes it, so the
-  /// airlock can always end it. Another decision on it ([decides]) is a
-  /// second decision on [proposal].
-  WriteRefusal? _extendDecision(UserId user, bool decides, ObjectId proposal) {
-    if (decides) return RefusedDecidedAgain(proposal);
-    if (!_senders.allows(user, OwnershipKind.decisionOnAction.kind)) {
-      return const RefusedWithoutDetail(.notOwner);
+  /// Why [user] may not extend [chain], a decision's chain, with an entry
+  /// that is not a take; null when it may. Another decision on it
+  /// ([decides]) is a second decision on its proposal.
+  ///
+  /// Until a take, the chain is the airlock's: any user the sender table in
+  /// force lets send a decision, which a restart can read back where it
+  /// cannot read who sent one. Its [firstExtension] of an `Allow` ends it
+  /// untaken, so it is accepted only once no take can be: the trajectory
+  /// closed, its mission ended, or the logbook's clock past `valid-until`.
+  /// Before that it is `not-yet`.
+  ///
+  /// After a take, the chain is the taking user's, written by its live
+  /// driver process (see [_refuseDriverProcess]). Once no `driver:` line
+  /// gives that user the chain's driver, the user may write nothing, and the
+  /// airlock may end the take. A trajectory closing never freezes the chain,
+  /// so whatever began can report.
+  WriteRefusal? _extendDecision(
+    UserId user,
+    bool decides,
+    _DecisionChain chain, {
+    required bool firstExtension,
+    required _SenderProcess process,
+  }) {
+    if (decides) return RefusedDecidedAgain(chain.proposal);
+    final airlock = _senders.allows(user, OwnershipKind.decisionOnAction.kind);
+    final taken = chain.taken;
+    if (taken == null) {
+      if (!airlock) return const RefusedWithoutDetail(.notOwner);
+      if (chain.allow case final allow? when firstExtension) {
+        final ended = switch (chain.trajectoryOwner) {
+          _OwnedByTrajectory(:final trajectory) => !_open(trajectory),
+          _NoTrajectory() || _OwnerUnread() => false,
+        };
+        if (!ended && !_now().isAfter(allow.validUntil)) {
+          return const RefusedWithoutDetail(.notYet);
+        }
+      }
+      return null;
+    }
+    final stillTheDrivers =
+        _senders.driverOf(taken.user)?.driver == chain.allow?.driver;
+    if (user == taken.user) {
+      if (!stillTheDrivers) {
+        return const RefusedWithoutDetail(.notAUserOfTheDriver);
+      }
+      return _refuseDriverProcess(user, process);
+    }
+    if (airlock && !stillTheDrivers) return null;
+    return const RefusedWithoutDetail(.notOwner);
+  }
+
+  /// Why [user] may not take with a `take` naming [previous] and carrying
+  /// [body]; null when it may. A take is the first extension of an `Allow`,
+  /// by a user of the `Allow`'s driver. The tip is checked before the take is
+  /// read, so a driver of several units that loses a race hears `not-tip`.
+  /// Past `valid-until` it is `expired`, whatever holes follow, so only a
+  /// lost decision answers `hole`. Then the sender must be the user's live
+  /// driver process, running the driver's expected version.
+  WriteRefusal? _refuseTake(
+    UserId user,
+    ObjectId? previous,
+    Uint8List body,
+    _SenderProcess process,
+  ) {
+    if (previous == null) {
+      return const RefusedWithoutDetail(.kindMayNotBeRoot);
+    }
+    final start = _chainOf[previous]!;
+    final _DecisionChain chain;
+    switch (_ownerAt(start)) {
+      case final _DecisionChain decision when previous == start:
+        chain = decision;
+      case _OwnerUnread(:final hole):
+        return RefusedHole(hole);
+      case _DecisionChain() ||
+          _ServiceChain() ||
+          _NoTrajectory() ||
+          _OwnedByTrajectory():
+        return const RefusedWithoutDetail(.kindMayNotFollow);
+    }
+    final allow = chain.allow;
+    if (allow == null || _senders.driverOf(user)?.driver != allow.driver) {
+      return const RefusedWithoutDetail(.notAUserOfTheDriver);
+    }
+    final tip = _tipOf[start]!;
+    if (tip != previous) return RefusedNotTip(tip);
+    final take = TakeBody.parse(body);
+    if (take == null) return const RefusedWithoutDetail(.takeBody);
+    if (take.user != user) {
+      return const RefusedWithoutDetail(.takeUserNotSender);
+    }
+    if (_now().isAfter(allow.validUntil)) {
+      return const RefusedWithoutDetail(.expired);
+    }
+    switch (chain.trajectoryOwner) {
+      case _OwnedByTrajectory(:final trajectory):
+        if (_endedMissions.contains(trajectory.mission)) {
+          return RefusedMissionEnded(trajectory.mission.asObjectId);
+        }
+        if (_closedTrajectories.contains(trajectory.id)) {
+          return RefusedTrajectoryClosed(trajectory.id.asObjectId);
+        }
+      case _OwnerUnread(:final hole):
+        return RefusedHole(hole);
+      case _NoTrajectory():
+        return const RefusedWithoutDetail(.parentUnowned);
+    }
+    if (_refuseDriverProcess(user, process) case final refusal?) {
+      return refusal;
+    }
+    final running = switch (process.read) {
+      DriverProcessRead(:final version) => version,
+      DriverProcessUnread() => null,
+    };
+    final expected = _expectedVersion[allow.driver];
+    if (running == null || expected == null || !running.matches(expected)) {
+      return const RefusedWithoutDetail(.wrongVersion);
     }
     return null;
+  }
+
+  /// Why [process], sent by [user], is not [user]'s live driver process;
+  /// null when it is, or may become it. It must be running in the unit
+  /// [user]'s `driver:` line names. While the process [user] last wrote from
+  /// is alive, or its life cannot be read, no other may write for [user].
+  /// Once it has ended, the next one takes its place on its first accepted
+  /// write.
+  WriteRefusal? _refuseDriverProcess(UserId user, _SenderProcess process) {
+    final unit = _senders.driverOf(user)?.unit;
+    final ProcessLife life;
+    switch (process.read) {
+      case DriverProcessRead(unit: final running, process: final sender)
+          when running == unit:
+        life = sender.life();
+      case DriverProcessRead() || DriverProcessUnread():
+        return const RefusedWithoutDetail(.notInTheDriverUnit);
+    }
+    final int pid;
+    switch (life) {
+      case Alive(pid: final alive):
+        pid = alive;
+      // Ended since it connected: its write never lands.
+      case Ended() || LifeUnknown():
+        return const RefusedWithoutDetail(.notInTheDriverUnit);
+    }
+    final refusal = switch (_liveProcess[user]?.life()) {
+      null || Ended() => null,
+      Alive(pid: final held) when held == pid => null,
+      Alive() ||
+      LifeUnknown() => const RefusedWithoutDetail(.takingDriverProcessAlive),
+    };
+    process.approved = refusal == null;
+    return refusal;
+  }
+
+  /// After [user]'s write from [process] is accepted: [process] is [user]'s
+  /// live driver process from now, unless the one held already is it.
+  void _holdDriverProcess(UserId user, _SenderProcess process) {
+    if (process.read case DriverProcessRead(process: final sender)) {
+      final held = _liveProcess[user];
+      if (held != null) {
+        if ((held.life(), sender.life())
+            case (Alive(pid: final a), Alive(pid: final b)) when a == b) {
+          return;
+        }
+        held.close();
+      }
+      _liveProcess[user] = sender;
+      process.kept = true;
+    }
   }
 
   /// Why [decision], a root, may not attach to the entry it names; null when
@@ -1187,7 +1437,12 @@ final class LogbookService {
   /// Why [header], sent by [user], breaks a trajectory's ownership; null when it
   /// does not. Called before the tip check, so a previous entry is one the
   /// logbook holds but not necessarily its chain's tip.
-  WriteRefusal? _ownership(UserId user, _Header header, Uint8List request) {
+  WriteRefusal? _ownership(
+    UserId user,
+    _Header header,
+    Uint8List request,
+    _SenderProcess process,
+  ) {
     final body = _bodyOf(request);
     final kind = header.kind;
     final ownership = OwnershipKind.of(kind);
@@ -1200,13 +1455,22 @@ final class LogbookService {
         _TrajectoryId.trajectoryClosedIn(body) == null
             ? const RefusedWithoutDetail(.trajectoryClosedBody)
             : null,
-      // No sender may send a `users-assigned-uids`: the table refuses it.
+      OwnershipKind.driverVersionExpected =>
+        DriverVersionExpectedBody.parse(body) == null
+            ? const RefusedWithoutDetail(.driverVersionExpectedBody)
+            : null,
+      // No sender may send a `users-assigned-uids`: the table refuses it. A
+      // take's body is read once its chain says whose it may be.
       OwnershipKind.usersAssignedToTrajectory ||
       OwnershipKind.usersAssignedUids ||
       OwnershipKind.decisionOnAction ||
+      OwnershipKind.take ||
       null => null,
     };
     if (unreadableBody != null) return unreadableBody;
+    if (ownership == OwnershipKind.take) {
+      return _refuseTake(user, header.previous, body, process);
+    }
     if (kind == Kind.driverProcessServing ||
         kind == Kind.driverProcessStopped) {
       // Who may speak for a driver: a user the `driver:` line gives it.
@@ -1228,11 +1492,14 @@ final class LogbookService {
     final outcome = kind == Kind.outcomeOfProposedAction;
     if (header.previous case final previous?) {
       if (assigns) return const RefusedWithoutDetail(.usersAssignedNotRoot);
-      return switch (_ownerAt(_chainOf[previous])) {
-        _DecisionChain(:final proposal) => _extendDecision(
+      final start = _chainOf[previous]!;
+      return switch (_ownerAt(start)) {
+        final _DecisionChain chain => _extendDecision(
           user,
           decides,
-          proposal,
+          chain,
+          firstExtension: previous == start,
+          process: process,
         ),
         // Who may extend it, and whether it is a decision chain, waits on
         // bytes that are lost.
@@ -1349,6 +1616,7 @@ final class LogbookService {
 
   Future<void> _serve(Socket socket) async {
     final reading = _socketUserReader.read(socket);
+    final process = _SenderProcess(() => _readDriverProcess(socket));
     final request = BytesBuilder(copy: false);
     var tooLarge = false;
     try {
@@ -1361,19 +1629,26 @@ final class LogbookService {
       }
       final answer = tooLarge
           ? const RefusedWithoutDetail(.tooLarge)
-          : _answer(reading, request.takeBytes());
+          : _answer(reading, request.takeBytes(), process);
       socket.add(utf8.encode('${answer.toLine()}\n'));
       await socket.close();
     } on SocketException {
       socket.destroy();
+    } finally {
+      process.done();
     }
   }
 
   /// Checks [request] from the user in [reading] and adds it, all in one
   /// synchronous step, so no other request comes between the check and the
   /// add. A request whose user the kernel did not name is refused with why,
-  /// which `WhyUnread` prints on one line.
-  WriteAnswer _answer(SocketUserReading reading, Uint8List request) {
+  /// which `WhyUnread` prints on one line. [process] is the sending process,
+  /// read only if a check needs it.
+  WriteAnswer _answer(
+    SocketUserReading reading,
+    Uint8List request,
+    _SenderProcess process,
+  ) {
     final header = _Header.parse(request);
     if (header == null) return const RefusedWithoutDetail(.noHeader);
     final kind = header.kind;
@@ -1397,7 +1672,7 @@ final class LogbookService {
     }
     // Ownership before the tip, so a sender is only ever told the tip of a
     // chain it may extend.
-    if (_ownership(user, header, request) case final refusal?) {
+    if (_ownership(user, header, request, process) case final refusal?) {
       return refusal;
     }
     if (_senders.once(kind)) {
@@ -1424,6 +1699,7 @@ final class LogbookService {
       if (OwnershipKind.of(kind) == OwnershipKind.usersAssignedToTrajectory) {
         _recordUids(entry);
       }
+      if (process.approved) _holdDriverProcess(user, process);
       return EntryAdded(entry);
     } on FileSystemException catch (e) {
       // An add that failed keeping the object added nothing, but one that
@@ -1457,12 +1733,25 @@ final class _Readers implements ReadableLogbook {
 
   final LogbookService _service;
 
+  /// A driver's user reads as its driver only from inside the unit its
+  /// `driver:` line names: another process of the same user (an agent's
+  /// program, say) reads nothing by that line.
   @override
-  LogAsReaderSeesIt viewFor(UserId reader) => _ReaderView(
-    _service,
-    _service._senders._reads[reader],
-    _service._senders.driverOf(reader)?.driver,
-  );
+  LogAsReaderSeesIt viewFor(UserId reader, Socket connection) {
+    final senders = _service._senders;
+    final driverUser = senders.driverOf(reader);
+    DriverName? driver;
+    if (driverUser != null) {
+      final read = _service._readDriverProcess(connection);
+      if (read case DriverProcessRead(:final unit, :final process)) {
+        if (unit == driverUser.unit && process.life() is Alive) {
+          driver = driverUser.driver;
+        }
+        process.close();
+      }
+    }
+    return _ReaderView(_service, senders._reads[reader], driver);
+  }
 
   /// Adds [read] as a root naming the `started` entry of this run, so no
   /// two runs' records are the same bytes.
@@ -1506,7 +1795,7 @@ final class _ReaderView implements LogAsReaderSeesIt {
   /// The kinds on a decision chain, which a driver's users subscribe to.
   static final _decisionChainKinds = {
     OwnershipKind.decisionOnAction.kind,
-    Kind.take,
+    OwnershipKind.take.kind,
     Kind.outcomeOfProposedAction,
   };
 
@@ -1542,9 +1831,9 @@ final class _ReaderView implements LogAsReaderSeesIt {
     }
     return switch (_service._ownerAt(_service._chainOf[entry])) {
       _OwnedByTrajectory(:final trajectory) =>
-        _service._open(trajectory) &&
-            (_service._allowedDrivers[trajectory.id]?.contains(driver) ??
-                false),
+        (_service._allowedDrivers[trajectory.id]?.contains(driver) ?? false) &&
+            (_service._open(trajectory) ||
+                _service._hasOpenTake(trajectory, driver)),
       // A decision chain is read by the driver its Allow names, alone.
       _DecisionChain() ||
       _ServiceChain() ||
@@ -1693,6 +1982,31 @@ final class _Feed implements EntryFeed {
   }
 }
 
+/// The process that sent one write, read from the kernel the first time a
+/// check asks, and never for a write no check asks about.
+final class _SenderProcess {
+  _SenderProcess(this._readNow);
+
+  final DriverProcessReading Function() _readNow;
+  DriverProcessReading? _read;
+
+  /// Whether the service now holds the process as a user's live driver
+  /// process, so it must not be closed with the write.
+  var kept = false;
+
+  /// Whether a check found it the writing user's live driver process, or
+  /// one that may become it once the write is added.
+  var approved = false;
+
+  DriverProcessReading get read => _read ??= _readNow();
+
+  /// Lets go of the process once the write is answered, unless [kept].
+  void done() {
+    if (kept) return;
+    if (_read case DriverProcessRead(:final process)) process.close();
+  }
+}
+
 /// An entry the service knows: its id and its header.
 final class _Indexed {
   _Indexed(this.entry, this.header);
@@ -1821,15 +2135,31 @@ final class _ServiceChain extends _ChainOwner {
 }
 
 /// The chain a decision on [proposal] starts: the airlock's to extend until
-/// a take, whatever [trajectoryOwner] says. It belongs to the trajectory of
-/// [proposal]'s chain, as [trajectoryOwner]. An `Allow` names the [driver]
-/// it is addressed to; a deny names none.
+/// a take, whatever [trajectoryOwner] says, and the taking user's after. It
+/// belongs to the trajectory of [proposal]'s chain, as [trajectoryOwner]. An
+/// `Allow` is its [allow], naming the driver it is addressed to; a deny's is
+/// null.
 final class _DecisionChain extends _ChainOwner {
-  const _DecisionChain(this.proposal, this.trajectoryOwner, this.driver);
+  _DecisionChain(this.proposal, this.trajectoryOwner, this.allow);
 
   final ObjectId proposal;
   final _TrajectoryOwner trajectoryOwner;
-  final DriverName? driver;
+  final AllowHead? allow;
+
+  /// The take that extended it, once one has.
+  _Take? taken;
+
+  DriverName? get driver => allow?.driver;
+}
+
+/// A take the logbook accepted: the [entry], and the [user] it hands its
+/// chain to. [open] until an entry follows it.
+final class _Take {
+  _Take(this.entry, this.user);
+
+  final ObjectId entry;
+  final UserId user;
+  var open = true;
 }
 
 /// A `users-assigned-uids` entry's body, which the service writes itself:

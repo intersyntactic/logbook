@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
+import 'package:is_driver_version_check/is_driver_version_check.dart';
 import 'package:is_logbook/is_logbook.dart';
 import 'package:is_logbook/service.dart';
 import 'package:is_logbook_format/is_logbook_format.dart';
@@ -3041,10 +3042,12 @@ void main() {
     const table =
         '$loop users-assigned-to-trajectory proposed model-request\n'
         '$airlock airlock-decision-on-action '
-        'outcome-of-proposed-action trajectory-closed\n'
-        '$web driver-process-serving driver-process-stopped\n'
-        '$files driver-process-serving driver-process-stopped\n'
-        '$other driver-process-serving\n'
+        'outcome-of-proposed-action trajectory-closed driver-version-expected\n'
+        '$web driver-process-serving driver-process-stopped take '
+        'outcome-of-proposed-action\n'
+        '$files driver-process-serving driver-process-stopped take '
+        'outcome-of-proposed-action\n'
+        '$other driver-process-serving take\n'
         'driver: web $web=web-driver.service\n'
         'driver: files $files=file-driver@suit-3.service\n'
         'driver-reads: web model-request\n';
@@ -3052,6 +3055,62 @@ void main() {
 
     /// The user on the other end of the next socket, either one.
     var user = loop;
+
+    /// The `valid-until` of every `Allow` here, in milliseconds.
+    const validUntil = 1764900000000;
+
+    /// The logbook's clock: before [validUntil] unless a test moves it.
+    var now = DateTime.fromMillisecondsSinceEpoch(validUntil - 1000);
+
+    /// What the next socket's process reads as: its pid, the unit it runs
+    /// in (each user's own `driver:` unit unless a test says otherwise, and
+    /// none for a user no line names), and the version its slice names.
+    var pid = 100;
+    var unitOf = <int, String>{};
+    var running = 'a' * 40;
+    var readable = true;
+
+    /// The pids whose processes have ended, and those whose life cannot be
+    /// read.
+    final ended = <int>{};
+    final unknown = <int>{};
+
+    DriverVersion versionOf(String sha) => DriverVersion.parse(
+      '0::/system.slice/system-version_${sha}_${'c' * 12}.slice/'
+      'intersyntactic-x.service',
+    )!;
+
+    DriverProcessReading readProcess(Socket _) {
+      final unit = unitOf[user];
+      if (!readable || unit == null) {
+        return const DriverProcessUnread('not read');
+      }
+      return DriverProcessRead(
+        _FakeProcess(pid, ended, unknown),
+        DriverUnit.parse(unit)!,
+        versionOf(running),
+      );
+    }
+
+    Future<void> startWith(String table) async {
+      await service.close();
+      service = await LogbookService.start(
+        Logbook.open(dir)!,
+        SenderTable.parse(bytesOf(table)),
+        socket,
+        readSocket: readSocket,
+        uidOf: (name) => UserId.parse(int.parse(name)),
+        socketUserReader: SocketUserReader(
+          kernel: Kernel.linux,
+          readOption: (_, _) =>
+              Uint8List(12)
+                ..buffer.asByteData().setUint32(4, user, Endian.host),
+          overflowUid: () => 65534,
+        ),
+        readDriverProcess: readProcess,
+        now: () => now,
+      );
+    }
 
     Future<String> sendAs(int as, String request) {
       user = as;
@@ -3094,32 +3153,27 @@ void main() {
     Future<bool> getsAs(int as, String entry) async =>
         await readAs(as, 'get $entry') is Frame;
 
-    Future<void> restart() async {
-      await service.close();
-      service = await LogbookService.start(
-        Logbook.open(dir)!,
-        SenderTable.parse(bytesOf(table)),
-        socket,
-        readSocket: readSocket,
-        uidOf: (name) => UserId.parse(int.parse(name)),
-        socketUserReader: SocketUserReader(
-          kernel: Kernel.linux,
-          readOption: (_, _) =>
-              Uint8List(12)
-                ..buffer.asByteData().setUint32(4, user, Endian.host),
-          overflowUid: () => 65534,
-        ),
-      );
-    }
+    Future<void> restart() => startWith(table);
 
     late String proposal, request;
 
     String allow(String on, String driver) =>
         'airlock-decision-on-action\n-\n$on\ndriver $driver\n'
-        'valid-until 1764900000000\nallowed';
+        'valid-until $validUntil\nallowed';
 
     setUp(() async {
       user = loop;
+      now = DateTime.fromMillisecondsSinceEpoch(validUntil - 1000);
+      pid = 100;
+      unitOf = {
+        web: 'web-driver.service',
+        files: 'file-driver@suit-3.service',
+        other: 'other.service',
+      };
+      running = 'a' * 40;
+      readable = true;
+      ended.clear();
+      unknown.clear();
       await restart();
       final assigned = ok(
         await sendAs(
@@ -3172,6 +3226,7 @@ void main() {
         "a driver's users subscribe to its own decision chains alone",
         () async {
           final toWeb = ok(await sendAs(airlock, allow(proposal, 'web')));
+          now = DateTime.fromMillisecondsSinceEpoch(validUntil + 1);
           final webOutcome = ok(
             await sendAs(airlock, 'outcome-of-proposed-action\n$toWeb\nnone'),
           );
@@ -3239,23 +3294,10 @@ void main() {
           "that driver's", () async {
         final toFiles = ok(await sendAs(airlock, allow(request, 'files')));
         ok(await sendAs(airlock, allow(proposal, 'web')));
+        now = DateTime.fromMillisecondsSinceEpoch(validUntil + 1);
         // The airlock may extend a decision chain with any kind it may send.
-        await service.close();
-        service = await LogbookService.start(
-          Logbook.open(dir)!,
-          SenderTable.parse(
-            bytesOf(table.replaceFirst('trajectory-closed', 'model-request')),
-          ),
-          socket,
-          readSocket: readSocket,
-          uidOf: (name) => UserId.parse(int.parse(name)),
-          socketUserReader: SocketUserReader(
-            kernel: Kernel.linux,
-            readOption: (_, _) =>
-                Uint8List(12)
-                  ..buffer.asByteData().setUint32(4, user, Endian.host),
-            overflowUid: () => 65534,
-          ),
+        await startWith(
+          table.replaceFirst('trajectory-closed', 'model-request'),
         );
         final onFiles = ok(
           await sendAs(airlock, 'model-request\n$toFiles\nfiles only'),
@@ -3267,22 +3309,8 @@ void main() {
       test('ending the mission ends the driver-reads: grant', () async {
         ok(await sendAs(airlock, allow(proposal, 'web')));
         expect(await getsAs(web, request), isTrue);
-        await service.close();
-        service = await LogbookService.start(
-          Logbook.open(dir)!,
-          SenderTable.parse(
-            bytesOf(table.replaceFirst('trajectory-closed', 'mission-ended')),
-          ),
-          socket,
-          readSocket: readSocket,
-          uidOf: (name) => UserId.parse(int.parse(name)),
-          socketUserReader: SocketUserReader(
-            kernel: Kernel.linux,
-            readOption: (_, _) =>
-                Uint8List(12)
-                  ..buffer.asByteData().setUint32(4, user, Endian.host),
-            overflowUid: () => 65534,
-          ),
+        await startWith(
+          table.replaceFirst('trajectory-closed', 'mission-ended'),
         );
         ok(await sendAs(airlock, 'mission-ended\n-\n{"mission":"$mission"}'));
         expect(await getsAs(web, request), isFalse);
@@ -3299,6 +3327,354 @@ void main() {
         expect(await getsAs(web, toWeb), isTrue);
         expect(await getsAs(web, request), isTrue);
         expect(await getsAs(files, toWeb), isFalse);
+      });
+    });
+
+    group('takes', () {
+      /// A take by [as] with [nonce] (one hex digit, repeated), after
+      /// [decision].
+      String take(String decision, int as, {String nonce = '1'}) =>
+          'take\n$decision\nuser $as\nnonce ${nonce * 32}\n';
+      String outcome(String after, String what) =>
+          'outcome-of-proposed-action\n$after\n$what';
+      String expectVersion(String sha) =>
+          'driver-version-expected\n-\ndriver web\nversion $sha-${'c' * 12}\n';
+
+      /// The trajectory chain's tip, which the next proposal extends.
+      late String tip;
+
+      /// An `Allow` to web on a fresh proposal of the trajectory's.
+      Future<String> allowed() async {
+        final p = ok(await sendAs(loop, 'proposed\n$tip\nanother'));
+        tip = p;
+        return ok(await sendAs(airlock, allow(p, 'web')));
+      }
+
+      setUp(() async {
+        tip = request;
+        ok(await sendAs(airlock, expectVersion('a' * 40)));
+      });
+
+      test('a take from the unit at the expected version hands the chain to '
+          'its user', () async {
+        final d = await allowed();
+        final t = ok(await sendAs(web, take(d, web)));
+        expect(
+          await sendAs(airlock, outcome(t, 'nothing ran')),
+          'refused not-owner',
+        );
+        expect(await sendAs(files, outcome(t, 'ran it')), 'refused not-owner');
+        ok(await sendAs(web, outcome(t, 'ran it')));
+        // The same bytes again: its own earlier take landed.
+        expect(await sendAs(web, take(d, web)), 'refused duplicate $t');
+      });
+
+      test('a take follows an Allow and nothing else', () async {
+        final d = await allowed();
+        expect(
+          await sendAs(web, 'take\n-\nuser $web\nnonce ${'1' * 32}\n'),
+          'refused kind-may-not-be-root',
+        );
+        expect(
+          await sendAs(web, take(proposal, web)),
+          'refused kind-may-not-follow',
+        );
+        final t = ok(await sendAs(web, take(d, web)));
+        expect(
+          await sendAs(web, take(t, web, nonce: '2')),
+          'refused kind-may-not-follow',
+        );
+        final denied = ok(
+          await sendAs(
+            airlock,
+            'airlock-decision-on-action\n-\n$request\ndenied',
+          ),
+        );
+        expect(
+          await sendAs(web, take(denied, web)),
+          'refused not-a-user-of-the-driver',
+        );
+      });
+
+      test('a take comes from a user of the Allow\'s driver', () async {
+        final d = await allowed();
+        expect(
+          await sendAs(files, take(d, files)),
+          'refused not-a-user-of-the-driver',
+        );
+        expect(
+          await sendAs(other, take(d, other)),
+          'refused not-a-user-of-the-driver',
+        );
+      });
+
+      test('a take that lost the race hears not-tip, before anything else '
+          'about it', () async {
+        final d = await allowed();
+        final t = ok(await sendAs(web, take(d, web)));
+        now = DateTime.fromMillisecondsSinceEpoch(validUntil + 1);
+        pid = 101;
+        expect(
+          await sendAs(web, 'take\n$d\nnot a take body'),
+          'refused not-tip $t',
+        );
+      });
+
+      test('a take names its sender in a whole take body', () async {
+        final d = await allowed();
+        for (final bad in [
+          'take\n$d\n',
+          'take\n$d\nuser $web\n',
+          'take\n$d\nuser $web\nnonce ${'1' * 32}\nmore\n',
+          'take\n$d\nuser $web\nnonce ${'G' * 32}\n',
+        ]) {
+          expect(await sendAs(web, bad), 'refused take-body', reason: bad);
+        }
+        expect(
+          await sendAs(web, take(d, files)),
+          'refused take-user-not-sender',
+        );
+      });
+
+      test('a take is accepted until valid-until, by the logbook\'s clock, '
+          'and never after', () async {
+        final d = await allowed();
+        now = DateTime.fromMillisecondsSinceEpoch(validUntil);
+        ok(await sendAs(web, take(d, web)));
+        final late = await allowed();
+        now = DateTime.fromMillisecondsSinceEpoch(validUntil + 1);
+        expect(await sendAs(web, take(late, web)), 'refused expired');
+      });
+
+      test('expired comes before a hole, which only a lost decision '
+          'answers', () async {
+        final d = await allowed();
+        final lost = ok(await sendAs(loop, 'proposed\n-\nlost later'));
+        File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
+            .deleteSync();
+        await restart();
+        expect(await sendAs(web, take(d, web)), 'refused hole $lost');
+        now = DateTime.fromMillisecondsSinceEpoch(validUntil + 1);
+        expect(await sendAs(web, take(d, web)), 'refused expired');
+        File('${dir.path}/objects/${d.substring(0, 2)}/${d.substring(2)}')
+            .deleteSync();
+        await restart();
+        expect(await sendAs(web, take(d, web)), 'refused hole $d');
+      });
+
+      test('closing refuses a take, but not the outcome of one', () async {
+        final d1 = await allowed();
+        final d2 = await allowed();
+        final t = ok(await sendAs(web, take(d1, web)));
+        ok(
+          await sendAs(
+            airlock,
+            'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
+          ),
+        );
+        expect(
+          await sendAs(web, take(d2, web, nonce: '2')),
+          'refused trajectory-closed $trajectory',
+        );
+        ok(await sendAs(web, outcome(t, 'ran it')));
+      });
+
+      test('a take comes from inside the unit its user\'s driver: line '
+          'names', () async {
+        final d = await allowed();
+        unitOf[web] = 'web-driver@other.service';
+        expect(
+          await sendAs(web, take(d, web)),
+          'refused not-in-the-driver-unit',
+        );
+        unitOf[web] = 'web-driver.service';
+        readable = false;
+        expect(
+          await sendAs(web, take(d, web)),
+          'refused not-in-the-driver-unit',
+        );
+        readable = true;
+        // A process that has ended since it sent: its take never lands.
+        ended.add(pid);
+        expect(
+          await sendAs(web, take(d, web)),
+          'refused not-in-the-driver-unit',
+        );
+      });
+
+      test('while the process that took is alive, no other process of its '
+          'user writes for it', () async {
+        final d1 = await allowed();
+        final d2 = await allowed();
+        final t1 = ok(await sendAs(web, take(d1, web)));
+        pid = 101;
+        expect(
+          await sendAs(web, take(d2, web, nonce: '2')),
+          'refused taking-driver-process-alive',
+        );
+        expect(
+          await sendAs(web, outcome(t1, 'stopped partway')),
+          'refused taking-driver-process-alive',
+        );
+        // Its life unreadable is never its end.
+        unknown.add(100);
+        expect(
+          await sendAs(web, take(d2, web, nonce: '2')),
+          'refused taking-driver-process-alive',
+        );
+        unknown.clear();
+        ended.add(100);
+        // The next life finishes the old take, and takes for itself.
+        ok(await sendAs(web, outcome(t1, 'stopped partway')));
+        ok(await sendAs(web, take(d2, web, nonce: '2')));
+        // A third process, while the second lives.
+        pid = 102;
+        expect(
+          await sendAs(web, take(await allowed(), web, nonce: '3')),
+          'refused taking-driver-process-alive',
+        );
+      });
+
+      test('after a restart, a user\'s first write sets its live '
+          'process', () async {
+        final d1 = await allowed();
+        final d2 = await allowed();
+        final t1 = ok(await sendAs(web, take(d1, web)));
+        await restart();
+        expect(
+          await sendAs(airlock, outcome(t1, 'nothing ran')),
+          'refused not-owner',
+        );
+        pid = 200;
+        ok(await sendAs(web, outcome(t1, 'stopped partway')));
+        pid = 201;
+        expect(
+          await sendAs(web, take(d2, web, nonce: '2')),
+          'refused taking-driver-process-alive',
+        );
+      });
+
+      test('a take runs the latest version expected for its driver', () async {
+        final d = await allowed();
+        ok(await sendAs(airlock, expectVersion('b' * 40)));
+        expect(await sendAs(web, take(d, web)), 'refused wrong-version');
+        running = 'b' * 40;
+        ok(await sendAs(web, take(d, web)));
+        // No expectation for a driver: nothing it runs is expected.
+        final toFiles = ok(
+          await sendAs(
+            airlock,
+            allow(
+              tip = ok(await sendAs(loop, 'proposed\n$tip\nfor files')),
+              'files',
+            ),
+          ),
+        );
+        expect(
+          await sendAs(files, take(toFiles, files)),
+          'refused wrong-version',
+        );
+        await restart();
+        final again = await allowed();
+        ok(await sendAs(web, take(again, web, nonce: '2')));
+      });
+
+      test('a driver-version-expected is two whole lines', () async {
+        for (final bad in [
+          'driver web\n',
+          'driver web\nversion ${'a' * 40}\n',
+          'driver web\nversion ${'a' * 40}-${'c' * 12}\nmore\n',
+        ]) {
+          expect(
+            await sendAs(airlock, 'driver-version-expected\n-\n$bad'),
+            'refused driver-version-expected-body',
+            reason: bad,
+          );
+        }
+      });
+
+      test('the airlock ends an untaken Allow only once no take can '
+          'land', () async {
+        final d = await allowed();
+        expect(
+          await sendAs(airlock, outcome(d, 'nothing ran: expired')),
+          'refused not-yet',
+        );
+        now = DateTime.fromMillisecondsSinceEpoch(validUntil);
+        expect(
+          await sendAs(airlock, outcome(d, 'nothing ran: expired')),
+          'refused not-yet',
+        );
+        now = DateTime.fromMillisecondsSinceEpoch(validUntil + 1);
+        ok(await sendAs(airlock, outcome(d, 'nothing ran: expired')));
+        now = DateTime.fromMillisecondsSinceEpoch(validUntil - 1000);
+        final closing = await allowed();
+        ok(
+          await sendAs(
+            airlock,
+            'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
+          ),
+        );
+        ok(await sendAs(airlock, outcome(closing, 'nothing ran: closed')));
+        // A deny's ending waits on nothing.
+        final denied = ok(
+          await sendAs(
+            airlock,
+            'airlock-decision-on-action\n-\n$request\ndenied',
+          ),
+        );
+        ok(await sendAs(airlock, outcome(denied, 'nothing ran: denied')));
+      });
+
+      test('once its user leaves the driver, the airlock ends a take and the '
+          'user cannot', () async {
+        final d = await allowed();
+        final t = ok(await sendAs(web, take(d, web)));
+        await startWith(
+          table
+              .replaceFirst('driver: web $web=web-driver.service\n', '')
+              .replaceFirst('driver-reads: web model-request\n', ''),
+        );
+        expect(
+          await sendAs(web, outcome(t, 'ran it')),
+          'refused not-a-user-of-the-driver',
+        );
+        ok(await sendAs(airlock, outcome(t, 'stopped partway')));
+      });
+
+      test(
+        'a driver user reads its chains only from inside its unit',
+        () async {
+          final d = await allowed();
+          expect(await getsAs(web, d), isTrue);
+          expect(await getsAs(web, request), isTrue);
+          unitOf[web] = 'web-driver@other.service';
+          expect(await getsAs(web, d), isFalse);
+          expect(await getsAs(web, request), isFalse);
+          unitOf[web] = 'web-driver.service';
+          readable = false;
+          expect(await getsAs(web, d), isFalse);
+        },
+      );
+
+      test('an open take keeps driver-reads: past close, until its '
+          'outcome', () async {
+        final d = await allowed();
+        final t = ok(await sendAs(web, take(d, web)));
+        ok(
+          await sendAs(
+            airlock,
+            'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
+          ),
+        );
+        expect(await getsAs(web, request), isTrue);
+        await restart();
+        expect(await getsAs(web, request), isTrue);
+        pid = 300;
+        ok(await sendAs(web, outcome(t, 'ran it')));
+        expect(await getsAs(web, request), isFalse);
+        await restart();
+        expect(await getsAs(web, request), isFalse);
       });
     });
 
@@ -3364,4 +3740,25 @@ void main() {
       expect(parsed.driverOf(UserId.parse(5004)!), isNull);
     });
   });
+}
+
+/// A process as a test says it is: [pid], ended once [ended] holds it, and
+/// unreadable while [unknown] does. Every connection gets its own, sharing
+/// those sets, as pidfds of one process would.
+final class _FakeProcess implements DriverProcess {
+  _FakeProcess(this.pid, this.ended, this.unknown);
+
+  final int pid;
+  final Set<int> ended;
+  final Set<int> unknown;
+
+  @override
+  ProcessLife life() => unknown.contains(pid)
+      ? const LifeUnknown()
+      : ended.contains(pid)
+      ? const Ended()
+      : Alive(pid);
+
+  @override
+  void close() {}
 }
