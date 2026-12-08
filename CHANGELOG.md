@@ -29,7 +29,8 @@
 - `take` and `driver-version-expected` are ownership kinds, and no
   `extends:` or `once:` line may name `take`.
 - `LogbookService.start` takes `readDriverProcess` (the kernel's reader by
-  default) and `now` (the system clock by default).
+  default) and `now` (the system clock by default). A reading that finds
+  nothing is a `DriverProcessUnread` with a `DriverProcessUnreadReason`.
 - **Breaking: a `driver:` line's unit is is_driver_version_check's
   `UnitName`**: lower-case letters, digits and `-`, an optional
   `@<instance>`, then `.service`. A table naming a unit outside it (upper
