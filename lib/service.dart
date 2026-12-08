@@ -123,7 +123,7 @@ enum OwnershipKind {
 ///
 /// A line `reads: <user> <kinds>` lets that user read every entry of those
 /// kinds on the read socket; `*` alone is every kind, including entries with
-/// no header. A user no `reads:` line names reads nothing.
+/// no header. A user no `reads:` or `driver:` line names reads nothing.
 ///
 /// A line `one-user: <user>` is for a box one person runs as one user: every
 /// trajectory's loop user and suit must be that user, and those
@@ -146,6 +146,16 @@ enum OwnershipKind {
 ///
 /// A line `once: <kinds>` lets the logbook hold one entry of each of those
 /// kinds: a second, with other bytes, is refused `once-kind-again`.
+///
+/// A line `driver: <driver> <user>=<unit> …` names a driver's users and the
+/// systemd unit each runs in. A user serves one driver, in one unit. Only a
+/// user of the driver a `driver-process-serving` or `driver-process-stopped`
+/// names may send one, and a user of a driver may read that driver's
+/// decision chains: each `Allow` whose head names it, and what extends it.
+///
+/// A line `driver-reads: <driver> <kinds>` lets that driver's users `get`
+/// entries of those kinds on a trajectory an `Allow` to the driver is on,
+/// until the trajectory is closed or its mission ended.
 final class SenderTable {
   SenderTable._(
     this.bytes,
@@ -155,6 +165,8 @@ final class SenderTable {
     this._oneUser,
     this._mayFollow,
     this._once,
+    this._driverOf,
+    this._driverReads,
   );
 
   /// The table as it was read, which the `started` entry holds.
@@ -177,11 +189,19 @@ final class SenderTable {
   /// The kinds a `once:` line names.
   final Set<Kind> _once;
 
+  /// Each user a `driver:` line names, with its driver and unit.
+  final Map<UserId, DriverUser> _driverOf;
+
+  /// The kinds each driver's users may `get` on its trajectories.
+  final Map<DriverName, Set<Kind>> _driverReads;
+
   static const _attachingLabel = 'attaching:';
   static const _readsLabel = 'reads:';
   static const _oneUserLabel = 'one-user:';
   static const _extendsLabel = 'extends:';
   static const _onceLabel = 'once:';
+  static const _driverLabel = 'driver:';
+  static const _driverReadsLabel = 'driver-reads:';
 
   /// The `-` in an `extends:` line: the kind may be a root.
   static const _root = '-';
@@ -221,6 +241,9 @@ final class SenderTable {
     String? oneUser;
     final mayFollow = <Kind, _MayFollow>{};
     final once = <Kind>{};
+    final driverOf = <UserId, DriverUser>{};
+    final driverReads = <DriverName, Set<Kind>>{};
+    final driverReadsLine = <DriverName, int>{};
     final lines = utf8.decode(bytes).split('\n');
     for (var n = 0; n < lines.length; n++) {
       final words = lines[n].trim().split(RegExp(r'\s+'));
@@ -303,6 +326,69 @@ final class SenderTable {
         };
         continue;
       }
+      if (words.first == _driverLabel) {
+        final driver = DriverName.parse(words[1]);
+        if (driver == null) {
+          throw FormatException('line ${n + 1}: ${words[1]} is not a driver');
+        }
+        if (words.length < 3) {
+          throw FormatException('line ${n + 1}: $driver has no users');
+        }
+        for (final word in words.skip(2)) {
+          final (name, unitName) = switch (word.split('=')) {
+            [final name, final unit] => (name, unit),
+            _ => throw FormatException(
+              'line ${n + 1}: $word is not <user>=<unit>',
+            ),
+          };
+          final user = uidOf(name);
+          if (user == null) {
+            throw FormatException('line ${n + 1}: no user $name');
+          }
+          final unit = DriverUnit.parse(unitName);
+          if (unit == null) {
+            throw FormatException('line ${n + 1}: $unitName is not a unit');
+          }
+          // One driver and one unit a user, and one user a unit: a user under
+          // two drivers could take or read for either, whatever unit it runs
+          // in, and a unit two users share could not tell them apart.
+          if (driverOf.containsKey(user)) {
+            throw FormatException('line ${n + 1}: $name is named twice');
+          }
+          if (driverOf.values.any((u) => u.unit == unit)) {
+            throw FormatException('line ${n + 1}: $unit is named twice');
+          }
+          driverOf[user] = DriverUser._(driver, unit);
+        }
+        continue;
+      }
+      if (words.first == _driverReadsLabel) {
+        final driver = DriverName.parse(words[1]);
+        if (driver == null) {
+          throw FormatException('line ${n + 1}: ${words[1]} is not a driver');
+        }
+        if (words.length < 3) {
+          throw FormatException('line ${n + 1}: $driver reads no kinds');
+        }
+        for (final word in words.skip(2)) {
+          final kind = Kind.parse(word);
+          if (kind == null) {
+            throw FormatException('line ${n + 1}: $word is not a kind');
+          }
+          // A decision chain is read by the driver it names, never by
+          // trajectory, so no line may widen it to another driver's. An
+          // ownership kind's entries are on no trajectory's chain, so a
+          // line naming one could never grant anything.
+          if (_placedByService(kind) ||
+              OwnershipKind.of(kind) != null ||
+              kind == Kind.take) {
+            throw FormatException('line ${n + 1}: $word cannot be listed');
+          }
+          (driverReads[driver] ??= {}).add(kind);
+        }
+        driverReadsLine[driver] ??= n + 1;
+        continue;
+      }
       if (words.first == _onceLabel) {
         for (final word in words.skip(1)) {
           final kind = Kind.parse(word);
@@ -333,6 +419,12 @@ final class SenderTable {
         (kinds[user] ??= {}).add(kind);
       }
     }
+    final drivers = {for (final u in driverOf.values) u.driver};
+    for (final MapEntry(key: driver, value: line) in driverReadsLine.entries) {
+      if (!drivers.contains(driver)) {
+        throw FormatException('line $line: no driver: line names $driver');
+      }
+    }
     // A copy no one can change, so the table `started` records is the one
     // the service enforces.
     return SenderTable._(
@@ -343,8 +435,14 @@ final class SenderTable {
       oneUser,
       mayFollow,
       once,
+      driverOf,
+      driverReads,
     );
   }
+
+  /// The driver [user] serves, and its unit; null when no `driver:` line
+  /// names it.
+  DriverUser? driverOf(UserId user) => _driverOf[user];
 
   /// The attaching kinds of the table [bytes], as a `started` entry holds
   /// it, read back without looking any user up: what attached when an entry
@@ -399,6 +497,44 @@ final class _MayFollow {
     ...previous,
     ...other.previous,
   }, mayBeRoot: mayBeRoot || other.mayBeRoot);
+}
+
+/// What a `driver:` line says of one user: the [driver] it serves, and the
+/// [unit] it runs in.
+final class DriverUser {
+  DriverUser._(this.driver, this.unit);
+
+  final DriverName driver;
+  final DriverUnit unit;
+}
+
+/// A systemd service unit a driver's user runs in, as a `driver:` line
+/// names it: a name, then `@` and an instance for a template's unit
+/// (`file-driver@suit-3.service`), then `.service`; at most 255 bytes. The
+/// name and instance are letters, digits, `:`, `_`, `.` and `-`, and the name
+/// is not empty and does not start with `-`. No process runs in a bare
+/// template (`file-driver@.service`), so one is not a unit.
+final class DriverUnit {
+  DriverUnit._(this.name);
+
+  final String name;
+
+  static final _unit = RegExp(
+    r'^[A-Za-z0-9:_.][A-Za-z0-9:_.-]*(@[A-Za-z0-9:_.-]+)?\.service$',
+  );
+
+  /// [s] as a unit; null unless it is one.
+  static DriverUnit? parse(String s) =>
+      s.length <= 255 && _unit.hasMatch(s) ? DriverUnit._(s) : null;
+
+  @override
+  bool operator ==(Object other) => other is DriverUnit && other.name == name;
+
+  @override
+  int get hashCode => name.hashCode;
+
+  @override
+  String toString() => name;
 }
 
 /// The kinds a `reads:` line lets a user read on every trajectory.
@@ -549,6 +685,9 @@ final class LogbookService {
 
   /// Each decided entry's decision.
   final _decisionOn = <ObjectId, ObjectId>{};
+
+  /// The drivers an `Allow` on each trajectory is addressed to.
+  final _allowedDrivers = <_TrajectoryId, Set<DriverName>>{};
 
   /// Every kind the logbook holds an entry of, for `once:`.
   final _kindsHeld = <Kind>{};
@@ -705,6 +844,7 @@ final class LogbookService {
     _closedTrajectories.clear();
     _attaching = {};
     _decisionOn.clear();
+    _allowedDrivers.clear();
     _kindsHeld.clear();
     _uids.clear();
     final entries = File('${logbook.dir.path}/entries');
@@ -884,12 +1024,23 @@ final class LogbookService {
     } else if (ownership == OwnershipKind.decisionOnAction) {
       // Registered from its own body, so losing the bytes of the entry it
       // decides on, or of that entry's trajectory, never unregisters it.
-      if (DecisionBody.parse(body) case DecisionBody(:final proposal)) {
-        _ownerOf[entry] = _DecisionChain(
-          proposal,
-          _trajectoryOwnerAt(_chainOf[proposal]),
-        );
+      if (DecisionBody.parse(body) case DecisionBody(
+        :final proposal,
+        :final head,
+      )) {
+        final trajectoryOwner = _trajectoryOwnerAt(_chainOf[proposal]);
+        final driver = switch (head) {
+          AllowHead(:final driver) => driver,
+          DenyHead() => null,
+        };
+        _ownerOf[entry] = _DecisionChain(proposal, trajectoryOwner, driver);
         _decisionOn.putIfAbsent(proposal, () => entry);
+        if ((trajectoryOwner, driver) case (
+          _OwnedByTrajectory(:final trajectory),
+          final driver?,
+        )) {
+          (_allowedDrivers[trajectory.id] ??= {}).add(driver);
+        }
       }
     } else if (OwnershipKind.of(kind) ==
         OwnershipKind.usersAssignedToTrajectory) {
@@ -1056,6 +1207,15 @@ final class LogbookService {
       null => null,
     };
     if (unreadableBody != null) return unreadableBody;
+    if (kind == Kind.driverProcessServing ||
+        kind == Kind.driverProcessStopped) {
+      // Who may speak for a driver: a user the `driver:` line gives it.
+      final named = DriverHeadedBody.parse(body);
+      if (named == null) return const RefusedWithoutDetail(.driverLine);
+      if (_senders.driverOf(user)?.driver != named.driver) {
+        return const RefusedWithoutDetail(.notAUserOfTheDriver);
+      }
+    }
     final decides = ownership == OwnershipKind.decisionOnAction;
     final DecisionBody? decision;
     if (decides) {
@@ -1298,8 +1458,11 @@ final class _Readers implements ReadableLogbook {
   final LogbookService _service;
 
   @override
-  LogAsReaderSeesIt viewFor(UserId reader) =>
-      _ReaderView(_service, _service._senders._reads[reader]);
+  LogAsReaderSeesIt viewFor(UserId reader) => _ReaderView(
+    _service,
+    _service._senders._reads[reader],
+    _service._senders.driverOf(reader)?.driver,
+  );
 
   /// Adds [read] as a root naming the `started` entry of this run, so no
   /// two runs' records are the same bytes.
@@ -1324,28 +1487,79 @@ final class _Readers implements ReadableLogbook {
   }
 }
 
-/// The logbook as a reader granted [_grant] may see it (null: nothing).
-/// The one place the read socket's answers are filtered: an entry is
-/// visible when [_grant] covers its kind, and an entry with no kind (no
-/// header, or lost bytes) only to a reader granted every kind.
+/// The logbook as a reader granted [_grant] may see it (null: nothing),
+/// when it serves [_driver] (null: none). The one place the read socket's
+/// answers are filtered: an entry is visible when [_grant] covers its kind,
+/// or it is on a decision chain whose `Allow` names [_driver]. An entry
+/// with no kind (no header, or lost bytes) is visible only to a reader
+/// granted every kind. `get` alone also reaches the kinds a `driver-reads:`
+/// line gives [_driver], on an open trajectory an `Allow` to it is on: that
+/// grant starts after the entries it covers, so a subscription, which has
+/// passed them, never sends them.
 final class _ReaderView implements LogAsReaderSeesIt {
-  _ReaderView(this._service, this._grant);
+  _ReaderView(this._service, this._grant, this._driver);
 
   final LogbookService _service;
   final _KindsRead? _grant;
+  final DriverName? _driver;
+
+  /// The kinds on a decision chain, which a driver's users subscribe to.
+  static final _decisionChainKinds = {
+    OwnershipKind.decisionOnAction.kind,
+    Kind.take,
+    Kind.outcomeOfProposedAction,
+  };
 
   bool _visible(ObjectId entry) =>
-      _grant?.covers(switch (_service._at[entry]) {
-        final at? => _service._order[at].header.kind,
-        null => null,
-      }) ??
-      false;
+      (_grant?.covers(switch (_service._at[entry]) {
+            final at? => _service._order[at].header.kind,
+            null => null,
+          }) ??
+          false) ||
+      _onDriversChain(entry);
+
+  /// Whether [entry] is on a decision chain whose `Allow` names [_driver].
+  bool _onDriversChain(ObjectId entry) =>
+      _driver != null &&
+      switch (_service._ownerAt(_service._chainOf[entry])) {
+        _DecisionChain(:final driver) => driver == _driver,
+        _ServiceChain() ||
+        _NoTrajectory() ||
+        _OwnedByTrajectory() ||
+        _OwnerUnread() => false,
+      };
+
+  /// Whether `get` reaches [entry] by [_driver]'s `driver-reads:` line: its
+  /// kind is on the line, and it is on a chain an open trajectory owns
+  /// (never a decision chain) that an `Allow` to [_driver] is on.
+  bool _readByDriver(ObjectId entry) {
+    final driver = _driver;
+    final at = _service._at[entry];
+    if (driver == null || at == null) return false;
+    final kinds = _service._senders._driverReads[driver];
+    if (kinds == null || !kinds.contains(_service._order[at].header.kind)) {
+      return false;
+    }
+    return switch (_service._ownerAt(_service._chainOf[entry])) {
+      _OwnedByTrajectory(:final trajectory) =>
+        _service._open(trajectory) &&
+            (_service._allowedDrivers[trajectory.id]?.contains(driver) ??
+                false),
+      // A decision chain is read by the driver its Allow names, alone.
+      _DecisionChain() ||
+      _ServiceChain() ||
+      _NoTrajectory() ||
+      _OwnerUnread() => false,
+    };
+  }
 
   @override
   bool get grantsEveryKind => _grant is _EveryKind;
 
   @override
-  bool grants(Kind kind) => _grant?.covers(kind) ?? false;
+  bool grants(Kind kind) =>
+      (_grant?.covers(kind) ?? false) ||
+      (_driver != null && _decisionChainKinds.contains(kind));
 
   @override
   EntryFeed feed(KindsAsked kinds) => _Feed(this, kinds);
@@ -1390,7 +1604,9 @@ final class _ReaderView implements LogAsReaderSeesIt {
   @override
   GetAnswer get(ObjectId entry) {
     final raw = _service._entries[entry];
-    if (raw == null || !_visible(entry)) return const NotHeld();
+    if (raw == null || !(_visible(entry) || _readByDriver(entry))) {
+      return const NotHeld();
+    }
     final Uint8List? bytes;
     try {
       bytes = _service.logbook.get(entry);
@@ -1606,12 +1822,14 @@ final class _ServiceChain extends _ChainOwner {
 
 /// The chain a decision on [proposal] starts: the airlock's to extend until
 /// a take, whatever [trajectoryOwner] says. It belongs to the trajectory of
-/// [proposal]'s chain, as [trajectoryOwner].
+/// [proposal]'s chain, as [trajectoryOwner]. An `Allow` names the [driver]
+/// it is addressed to; a deny names none.
 final class _DecisionChain extends _ChainOwner {
-  const _DecisionChain(this.proposal, this.trajectoryOwner);
+  const _DecisionChain(this.proposal, this.trajectoryOwner, this.driver);
 
   final ObjectId proposal;
   final _TrajectoryOwner trajectoryOwner;
+  final DriverName? driver;
 }
 
 /// A `users-assigned-uids` entry's body, which the service writes itself:

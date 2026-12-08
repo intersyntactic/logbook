@@ -424,6 +424,51 @@ starts a fresh logbook: none of an older logbook's chains carry across.
   exception: its owner is the sender table's, not the trajectory's, so the
   airlock can still end it. Sending the lost entry's bytes again lifts it.
 
+### Drivers
+
+A `driver:` line names a driver's users and the systemd unit each runs in:
+
+    driver: web-driver web-driver=intersyntactic-web-driver.service
+    driver: file-driver-suit-3 file-driver-suit-3=file-driver@suit-3.service
+
+A user serves one driver, in one unit, and a unit runs one user, so a
+table that names a user or a unit twice is refused. A unit is a name,
+then `@` and an instance for a template's unit, then `.service`. The name
+and instance are letters, digits and `:_.-`, and the name is not empty and
+doesn't start with `-`. Several lines for one driver add up.
+The logbook doesn't yet check that a sender runs in its unit: that comes
+with takes.
+
+- A `driver-process-serving` or `driver-process-stopped` whose body has no
+  whole `driver <name>` first line is refused `driver-line`. One from a
+  user the `driver:` lines don't give that driver is refused
+  `not-a-user-of-the-driver`. The sender's line must still give it the
+  kind. The service reads nothing after the driver line, and doesn't judge
+  whether the driver is live.
+- A driver's users may read its decision chains: each `Allow` whose head
+  names their driver, and every entry that extends its chain. They may
+  `subscribe` to `airlock-decision-on-action`, `take` and
+  `outcome-of-proposed-action`, and see only their own driver's. A deny
+  names no driver, so no driver reads it.
+- A `driver-reads:` line lets a driver's users `get` more kinds on the
+  trajectories it is working on:
+
+      driver: chat-gpt-driver chat-gpt-driver=intersyntactic-chat-gpt-driver.service
+      driver-reads: chat-gpt-driver model-request model-request-piece
+
+  An entry of those kinds is theirs to `get` when it is on a chain an open
+  trajectory owns, and an `Allow` to their driver is on that trajectory,
+  until the trajectory is closed or its mission ended. Only `get`: the
+  grant starts with the `Allow`, after the entries it covers, so a
+  subscription that had already passed them could never send them, and a
+  subscription for those kinds is refused `not-granted`. A line may not
+  name `take` or a kind the service places, whose chains are read by
+  driver alone, nor a kind that closes or assigns a trajectory, which is on
+  no trajectory's chain, nor a driver no `driver:` line names.
+
+The table changes only when the service restarts, and a restart ends every
+subscription, so a user taken off a `driver:` line reads nothing more.
+
 Who owns what is read back from the logbook on every start, so a restart
 refuses exactly what the service refused before it. Each attached chain is
 judged by the `attaching:` line of the table in force when it was added,
@@ -518,8 +563,9 @@ which `subscribe` never sends (`tip` of an entry with no header says
     reads: airlock event-admitted-to-mission users-assigned-to-trajectory
     reads: backup *
 
-A user no `reads:` line names reads nothing, whatever trajectory it is
-the loop user or suit of. Several `reads:` lines for one user add up.
+A user no `reads:` or `driver:` line names reads nothing, whatever
+trajectory it is the loop user or suit of. Several `reads:` lines for one
+user add up, and add to what a `driver:` line gives it (see Drivers).
 
 An entry a user may not see is answered as one the logbook does not hold:
 `get` says `none`, `tip` and `subscribe … from` say `refused unknown`, and

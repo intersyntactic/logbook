@@ -3035,4 +3035,333 @@ void main() {
       );
     });
   });
+
+  group('drivers', () {
+    const loop = 5001, airlock = 5002, web = 5003, files = 5006, other = 5007;
+    const table =
+        '$loop users-assigned-to-trajectory proposed model-request\n'
+        '$airlock airlock-decision-on-action '
+        'outcome-of-proposed-action trajectory-closed\n'
+        '$web driver-process-serving driver-process-stopped\n'
+        '$files driver-process-serving driver-process-stopped\n'
+        '$other driver-process-serving\n'
+        'driver: web $web=web-driver.service\n'
+        'driver: files $files=file-driver@suit-3.service\n'
+        'driver-reads: web model-request\n';
+    final trajectory = 'a1' * 32, mission = 'b1' * 32;
+
+    /// The user on the other end of the next socket, either one.
+    var user = loop;
+
+    Future<String> sendAs(int as, String request) {
+      user = as;
+      return send(socket, request);
+    }
+
+    String ok(String answer) {
+      expect(answer, startsWith('ok '));
+      return answer.substring('ok '.length);
+    }
+
+    /// The first thing the read socket answers [request] from [as].
+    Future<Object?> readAs(int as, String request) async {
+      user = as;
+      final reader = await Reader.open(readSocket, request);
+      final first = await reader.next();
+      await reader.close();
+      return first;
+    }
+
+    /// The ids the read socket sends [as] for [request], up to `caught-up`,
+    /// or the line it answers instead.
+    Future<Object> subscribeAs(int as, String request) async {
+      user = as;
+      final reader = await Reader.open(readSocket, request);
+      final got = <String>[];
+      for (var item = await reader.next(); item != null;) {
+        if (item is! Frame) {
+          await reader.close();
+          return item.toString().startsWith('caught-up') ? got : item;
+        }
+        got.add(item.hash);
+        item = await reader.next();
+      }
+      await reader.close();
+      return got;
+    }
+
+    /// Whether `get` reaches [entry] for [as].
+    Future<bool> getsAs(int as, String entry) async =>
+        await readAs(as, 'get $entry') is Frame;
+
+    Future<void> restart() async {
+      await service.close();
+      service = await LogbookService.start(
+        Logbook.open(dir)!,
+        SenderTable.parse(bytesOf(table)),
+        socket,
+        readSocket: readSocket,
+        uidOf: (name) => UserId.parse(int.parse(name)),
+        socketUserReader: SocketUserReader(
+          kernel: Kernel.linux,
+          readOption: (_, _) =>
+              Uint8List(12)
+                ..buffer.asByteData().setUint32(4, user, Endian.host),
+          overflowUid: () => 65534,
+        ),
+      );
+    }
+
+    late String proposal, request;
+
+    String allow(String on, String driver) =>
+        'airlock-decision-on-action\n-\n$on\ndriver $driver\n'
+        'valid-until 1764900000000\nallowed';
+
+    setUp(() async {
+      user = loop;
+      await restart();
+      final assigned = ok(
+        await sendAs(
+          loop,
+          'users-assigned-to-trajectory\n-\n'
+          '{"trajectory":"$trajectory","mission":"$mission",'
+          '"loopUser":"$loop","suit":"5004"}',
+        ),
+      );
+      proposal = ok(await sendAs(loop, 'proposed\n$assigned\ncall a model'));
+      request = ok(await sendAs(loop, 'model-request\n$proposal\nhello'));
+    });
+
+    group('driver-process-serving and -stopped', () {
+      for (final kind in ['driver-process-serving', 'driver-process-stopped']) {
+        test('$kind comes only from a user of the driver it names', () async {
+          ok(await sendAs(web, '$kind\n-\ndriver web\nrun 1'));
+          ok(await sendAs(files, '$kind\n-\ndriver files\nrun 1'));
+          expect(
+            await sendAs(files, '$kind\n-\ndriver web\nrun 2'),
+            'refused not-a-user-of-the-driver',
+          );
+          expect(
+            await sendAs(web, '$kind\n-\ndriver files\nrun 2'),
+            'refused not-a-user-of-the-driver',
+          );
+        });
+
+        test('$kind needs a whole driver line first', () async {
+          for (final body in ['', 'run 1', 'driver\n', 'driver w b\n']) {
+            expect(
+              await sendAs(web, '$kind\n-\n$body'),
+              'refused driver-line',
+              reason: body,
+            );
+          }
+        });
+      }
+
+      test('a user no driver: line names speaks for no driver', () async {
+        expect(
+          await sendAs(other, 'driver-process-serving\n-\ndriver web\nrun 1'),
+          'refused not-a-user-of-the-driver',
+        );
+      });
+    });
+
+    group('reading', () {
+      test(
+        "a driver's users subscribe to its own decision chains alone",
+        () async {
+          final toWeb = ok(await sendAs(airlock, allow(proposal, 'web')));
+          final webOutcome = ok(
+            await sendAs(airlock, 'outcome-of-proposed-action\n$toWeb\nnone'),
+          );
+          final toFiles = ok(await sendAs(airlock, allow(request, 'files')));
+          const kinds =
+              'airlock-decision-on-action,take,outcome-of-proposed-action';
+          expect(await subscribeAs(web, 'subscribe $kinds from start'), [
+            toWeb,
+            webOutcome,
+          ]);
+          expect(await subscribeAs(files, 'subscribe $kinds from start'), [
+            toFiles,
+          ]);
+          expect(await getsAs(web, toFiles), isFalse);
+          expect(await getsAs(files, webOutcome), isFalse);
+          expect(await readAs(web, 'tip $toWeb'), 'tip $webOutcome');
+        },
+      );
+
+      test('a deny is no driver\'s', () async {
+        final denied = ok(
+          await sendAs(
+            airlock,
+            'airlock-decision-on-action\n-\n$proposal\ndenied',
+          ),
+        );
+        expect(await getsAs(web, denied), isFalse);
+        expect(await getsAs(files, denied), isFalse);
+      });
+
+      test('a user no driver: line names reads no decision', () async {
+        ok(await sendAs(airlock, allow(proposal, 'web')));
+        expect(
+          await readAs(
+            other,
+            'subscribe airlock-decision-on-action from start',
+          ),
+          'refused not-granted airlock-decision-on-action',
+        );
+      });
+
+      test("driver-reads: kinds are reached by get, from an Allow to the "
+          'driver until the trajectory closes', () async {
+        expect(await getsAs(web, request), isFalse);
+        ok(await sendAs(airlock, allow(proposal, 'web')));
+        expect(await getsAs(web, request), isTrue);
+        // Never by subscribing: that grant starts after what it covers.
+        expect(
+          await readAs(web, 'subscribe model-request from start'),
+          'refused not-granted model-request',
+        );
+        // Another driver's line, or none, reaches nothing.
+        expect(await getsAs(files, request), isFalse);
+        expect(await getsAs(web, proposal), isFalse);
+        ok(
+          await sendAs(
+            airlock,
+            'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
+          ),
+        );
+        expect(await getsAs(web, request), isFalse);
+      });
+
+      test("a driver-reads: kind on another driver's decision chain stays "
+          "that driver's", () async {
+        final toFiles = ok(await sendAs(airlock, allow(request, 'files')));
+        ok(await sendAs(airlock, allow(proposal, 'web')));
+        // The airlock may extend a decision chain with any kind it may send.
+        await service.close();
+        service = await LogbookService.start(
+          Logbook.open(dir)!,
+          SenderTable.parse(
+            bytesOf(table.replaceFirst('trajectory-closed', 'model-request')),
+          ),
+          socket,
+          readSocket: readSocket,
+          uidOf: (name) => UserId.parse(int.parse(name)),
+          socketUserReader: SocketUserReader(
+            kernel: Kernel.linux,
+            readOption: (_, _) =>
+                Uint8List(12)
+                  ..buffer.asByteData().setUint32(4, user, Endian.host),
+            overflowUid: () => 65534,
+          ),
+        );
+        final onFiles = ok(
+          await sendAs(airlock, 'model-request\n$toFiles\nfiles only'),
+        );
+        expect(await getsAs(files, onFiles), isTrue);
+        expect(await getsAs(web, onFiles), isFalse);
+      });
+
+      test('ending the mission ends the driver-reads: grant', () async {
+        ok(await sendAs(airlock, allow(proposal, 'web')));
+        expect(await getsAs(web, request), isTrue);
+        await service.close();
+        service = await LogbookService.start(
+          Logbook.open(dir)!,
+          SenderTable.parse(
+            bytesOf(table.replaceFirst('trajectory-closed', 'mission-ended')),
+          ),
+          socket,
+          readSocket: readSocket,
+          uidOf: (name) => UserId.parse(int.parse(name)),
+          socketUserReader: SocketUserReader(
+            kernel: Kernel.linux,
+            readOption: (_, _) =>
+                Uint8List(12)
+                  ..buffer.asByteData().setUint32(4, user, Endian.host),
+            overflowUid: () => 65534,
+          ),
+        );
+        ok(await sendAs(airlock, 'mission-ended\n-\n{"mission":"$mission"}'));
+        expect(await getsAs(web, request), isFalse);
+      });
+
+      test('an Allow to another driver opens no driver-reads: grant', () async {
+        ok(await sendAs(airlock, allow(proposal, 'files')));
+        expect(await getsAs(web, request), isFalse);
+      });
+
+      test('a restart reads the grants back', () async {
+        final toWeb = ok(await sendAs(airlock, allow(proposal, 'web')));
+        await restart();
+        expect(await getsAs(web, toWeb), isTrue);
+        expect(await getsAs(web, request), isTrue);
+        expect(await getsAs(files, toWeb), isFalse);
+      });
+    });
+
+    test('the table refuses a driver: or driver-reads: line it cannot '
+        'enforce', () {
+      for (final bad in [
+        'driver: web\n',
+        'driver: w|b 5003=a.service\n',
+        'driver: web 5003\n',
+        'driver: web 5003=a.service=b.service\n',
+        'driver: web 5003=a.socket\n',
+        'driver: web 5003=-a.service\n',
+        'driver: web 5003=a b.service\n',
+        r'driver: web 5003=a\x2db.service'
+            '\n',
+        'driver: web 5003=file-driver@.service\n',
+        'driver: web 5003=@worker.service\n',
+        'driver: web 5003=a@b@c.service\n',
+        'driver: web 5003=.service\n',
+        // A unit runs one user.
+        'driver: web 5003=a.service 5004=a.service\n',
+        'driver: web 5003=a.service\ndriver: files 5004=a.service\n',
+        'driver: web 65534=a.service\n',
+        // A user serves one driver, in one unit.
+        'driver: web 5003=a.service\ndriver: files 5003=b.service\n',
+        'driver: web 5003=a.service 5003=b.service\n',
+        'driver: web 5003=a.service\ndriver-reads: files model-request\n',
+        'driver: web 5003=a.service\ndriver-reads: web\n',
+        'driver: web 5003=a.service\ndriver-reads: web *\n',
+        for (final kind in [
+          'take',
+          'airlock-decision-on-action',
+          'outcome-of-proposed-action',
+          'users-assigned-uids',
+          'started',
+          'mission-ended',
+          'trajectory-closed',
+        ])
+          'driver: web 5003=a.service\ndriver-reads: web $kind\n',
+      ]) {
+        expect(
+          () => SenderTable.parse(
+            bytesOf(bad),
+            uidOf: (name) => UserId.parse(int.parse(name)),
+          ),
+          throwsFormatException,
+          reason: bad,
+        );
+      }
+      final parsed = SenderTable.parse(
+        bytesOf(
+          'driver-reads: web model-request\n'
+          'driver: web 5003=a.service\n'
+          'driver: web 5005=file-driver@suit-3.service\n',
+        ),
+        uidOf: (name) => UserId.parse(int.parse(name)),
+      );
+      expect(
+        parsed.driverOf(UserId.parse(5005)!)?.unit.name,
+        'file-driver@suit-3.service',
+      );
+      expect(parsed.driverOf(UserId.parse(5003)!)?.driver.name, 'web');
+      expect(parsed.driverOf(UserId.parse(5004)!), isNull);
+    });
+  });
 }
