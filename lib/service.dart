@@ -1335,12 +1335,18 @@ final class LogbookService {
     DriverName driver,
   ) {
     final expected = _expectedVersion[driver];
-    final after = switch (expected) {
-      (version: _, :final entry) => _position[entry]!,
-      null => -1,
-    };
-    final lost = _holes.where((hole) => _position[hole]! > after);
-    return (version: expected?.version, lostAfter: lost.firstOrNull);
+    return (
+      version: expected?.version,
+      lostAfter: _firstHoleAfter(expected?.entry),
+    );
+  }
+
+  /// The first hole after [entry] in the logbook, or after nothing when
+  /// [entry] is null: a hole's kind and chain are in its lost bytes, so it
+  /// may be any entry that would follow [entry].
+  ObjectId? _firstHoleAfter(ObjectId? entry) {
+    final after = entry == null ? -1 : _position[entry]!;
+    return _holes.where((hole) => _position[hole]! > after).firstOrNull;
   }
 
   /// Why [process], sent by [user], is not [user]'s live driver process;
@@ -1835,7 +1841,10 @@ final class _ReaderView implements LogAsReaderSeesIt {
 
   /// Whether `get` reaches [entry] by [_driver]'s `driver-reads:` line: its
   /// kind is on the line, and it is on a chain an open trajectory owns
-  /// (never a decision chain) that an `Allow` to [_driver] is on.
+  /// (never a decision chain) that an `Allow` to [_driver] is on. A hole
+  /// after the trajectory's start may be what ended the grant (its close,
+  /// its mission's end, or what followed a take), so none is given while
+  /// one is there.
   bool _readByDriver(ObjectId entry) {
     final driver = _driver;
     final at = _service._at[entry];
@@ -1847,6 +1856,7 @@ final class _ReaderView implements LogAsReaderSeesIt {
     return switch (_service._ownerAt(_service._chainOf[entry])) {
       _OwnedByTrajectory(:final trajectory) =>
         (_service._allowedDrivers[trajectory.id]?.contains(driver) ?? false) &&
+            _service._firstHoleAfter(trajectory.assignment) == null &&
             (_service._open(trajectory) ||
                 _service._hasOpenTake(trajectory, driver)),
       // A decision chain is read by the driver its Allow names, alone.

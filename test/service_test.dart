@@ -3742,6 +3742,50 @@ void main() {
         expect(await getsAs(web, request), isFalse);
       });
 
+      test('a lost entry after a take may be what ended it, so driver-reads: '
+          'gives nothing until it heals', () async {
+        final d = await allowed();
+        final t = ok(await sendAs(web, take(d, web)));
+        ok(
+          await sendAs(
+            airlock,
+            'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
+          ),
+        );
+        final ranIt = outcome(t, 'ran it');
+        final o = ok(await sendAs(web, ranIt));
+        File('${dir.path}/objects/${o.substring(0, 2)}/${o.substring(2)}')
+            .deleteSync();
+        await restart();
+        expect(await getsAs(web, request), isFalse);
+        ok(await sendAs(web, ranIt));
+        expect(await getsAs(web, request), isFalse);
+      });
+
+      test('a lost entry after the trajectory starts may be its close, so '
+          'driver-reads: gives nothing until it heals', () async {
+        await allowed();
+        expect(await getsAs(web, request), isTrue);
+        final closing = 'trajectory-closed\n-\n{"trajectory":"$trajectory"}';
+        final c = ok(await sendAs(airlock, closing));
+        File('${dir.path}/objects/${c.substring(0, 2)}/${c.substring(2)}')
+            .deleteSync();
+        await restart();
+        expect(await getsAs(web, request), isFalse);
+        ok(await sendAs(airlock, closing));
+        expect(await getsAs(web, request), isFalse);
+      });
+
+      test('a user of another driver hears not-a-user-of-the-driver, not '
+          'the tip, once a take has moved it', () async {
+        final d = await allowed();
+        ok(await sendAs(web, take(d, web)));
+        expect(
+          await sendAs(files, take(d, files)),
+          'refused not-a-user-of-the-driver',
+        );
+      });
+
       test('an entry of any kind after a take ends it, one that closes '
           'included', () async {
         final closing = table.replaceFirst(

@@ -26,6 +26,9 @@
   and the latest for a driver is the version
   its takes must run. A hole after the latest readable one may be a later
   one, so a take is refused `hole` until it heals.
+- **A hole after a trajectory's start ends its `driver-reads:` grant**
+  until it heals: the hole may be the trajectory's close, its mission's
+  end, or what followed a take.
 - **`driver-reads:` outlives close** while a take of an `Allow` to the
   driver on that trajectory has nothing after it.
 - `take` and `driver-version-expected` are ownership kinds, and no
