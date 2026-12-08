@@ -76,7 +76,7 @@ import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_driver_version_check/is_driver_version_check.dart'
-    show DriverVersion, DriverVersionExpectedBody, TakeBody;
+    show DriverVersion, DriverVersionExpectedBody, TakeBody, UnitName;
 import 'package:is_logbook_format/is_logbook_format.dart';
 import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
 
@@ -367,7 +367,7 @@ final class SenderTable {
           if (user == null) {
             throw FormatException('line ${n + 1}: no user $name');
           }
-          final unit = DriverUnit.parse(unitName);
+          final unit = UnitName.parse(unitName);
           if (unit == null) {
             throw FormatException('line ${n + 1}: $unitName is not a unit');
           }
@@ -525,36 +525,7 @@ final class DriverUser {
   DriverUser._(this.driver, this.unit);
 
   final DriverName driver;
-  final DriverUnit unit;
-}
-
-/// A systemd service unit a driver's user runs in, as a `driver:` line
-/// names it: a name, then `@` and an instance for a template's unit
-/// (`file-driver@suit-3.service`), then `.service`; at most 255 bytes. The
-/// name and instance are letters, digits, `:`, `_`, `.` and `-`, and the name
-/// is not empty and does not start with `-`. No process runs in a bare
-/// template (`file-driver@.service`), so one is not a unit.
-final class DriverUnit {
-  DriverUnit._(this.name);
-
-  final String name;
-
-  static final _unit = RegExp(
-    r'^[A-Za-z0-9:_.][A-Za-z0-9:_.-]*(@[A-Za-z0-9:_.-]+)?\.service$',
-  );
-
-  /// [s] as a unit; null unless it is one.
-  static DriverUnit? parse(String s) =>
-      s.length <= 255 && _unit.hasMatch(s) ? DriverUnit._(s) : null;
-
-  @override
-  bool operator ==(Object other) => other is DriverUnit && other.name == name;
-
-  @override
-  int get hashCode => name.hashCode;
-
-  @override
-  String toString() => name;
+  final UnitName unit;
 }
 
 /// The kinds a `reads:` line lets a user read on every trajectory.

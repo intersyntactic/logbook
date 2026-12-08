@@ -3075,21 +3075,25 @@ void main() {
     final ended = <int>{};
     final unknown = <int>{};
 
-    DriverVersion versionOf(String sha) => DriverVersion.parse(
-      '0::/system.slice/system-version_${sha}_${'c' * 12}.slice/'
-      'intersyntactic-x.service',
-    )!;
+    /// The version [sha] running in [unit], read from the cgroup infra puts
+    /// it in: a suit's template unit under intersyntactic.slice, any other
+    /// under system.slice.
+    DriverVersion versionOf(String sha, String unit) {
+      final parent = unit.contains('@') ? 'intersyntactic' : 'system';
+      return DriverVersion.parse(
+        '0::/$parent.slice/$parent-version_${sha}_${'c' * 12}.slice/$unit',
+      )!;
+    }
 
     DriverProcessReading readProcess(Socket _) {
       final unit = unitOf[user];
       if (!readable || unit == null) {
         return const DriverProcessUnread('not read');
       }
-      return DriverProcessRead(
+      return DriverProcessRead.of(
         _FakeProcess(pid, ended, unknown),
-        DriverUnit.parse(unit)!,
-        versionOf(running),
-      );
+        versionOf(running, unit),
+      )!;
     }
 
     Future<void> startWith(String table) async {
@@ -3686,7 +3690,7 @@ void main() {
         'driver: web 5003\n',
         'driver: web 5003=a.service=b.service\n',
         'driver: web 5003=a.socket\n',
-        'driver: web 5003=-a.service\n',
+        'driver: web 5003=A.service\n',
         'driver: web 5003=a b.service\n',
         r'driver: web 5003=a\x2db.service'
             '\n',
@@ -3733,7 +3737,7 @@ void main() {
         uidOf: (name) => UserId.parse(int.parse(name)),
       );
       expect(
-        parsed.driverOf(UserId.parse(5005)!)?.unit.name,
+        parsed.driverOf(UserId.parse(5005)!)?.unit.value,
         'file-driver@suit-3.service',
       );
       expect(parsed.driverOf(UserId.parse(5003)!)?.driver.name, 'web');

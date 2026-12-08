@@ -7,21 +7,28 @@ import 'dart:io';
 
 import 'package:is_driver_version_check/is_driver_version_check.dart';
 
-import '../service.dart' show DriverUnit;
-
 /// What reading the process on the other end of a socket found.
 sealed class DriverProcessReading {
   const DriverProcessReading();
 }
 
-/// The process was running when read, in [unit], under a slice naming
-/// [version]. Whoever holds this closes [process] when done with it.
+/// The process was running when read, under a version slice naming
+/// [version] and its [unit]. Whoever holds this closes [process] when done
+/// with it.
 final class DriverProcessRead extends DriverProcessReading {
-  const DriverProcessRead(this.process, this.unit, this.version);
+  const DriverProcessRead._(this.process, this.version, this.unit);
+
+  /// [process] running [version], as its cgroup names it; null when
+  /// [version] names no unit, as an expected one doesn't.
+  static DriverProcessRead? of(DriverProcess process, DriverVersion version) =>
+      switch (version.unit) {
+        final unit? => DriverProcessRead._(process, version, unit),
+        null => null,
+      };
 
   final DriverProcess process;
-  final DriverUnit unit;
   final DriverVersion version;
+  final UnitName unit;
 }
 
 /// No running process, unit and version could be read: [why] says what
@@ -98,12 +105,8 @@ DriverProcessReading driverProcessFromKernel(Socket socket) {
   }
   if (process.life() case Alive(pid: final still) when still == pid) {
     final version = cgroup == null ? null : DriverVersion.parse(cgroup);
-    final unit = switch (version?.unit) {
-      final unit? => DriverUnit.parse('intersyntactic-$unit.service'),
-      null => null,
-    };
-    if ((version, unit) case (final version?, final unit?)) {
-      return DriverProcessRead(process, unit, version);
+    if (version != null) {
+      if (DriverProcessRead.of(process, version) case final read?) return read;
     }
     process.close();
     return const DriverProcessUnread('not in a version slice');

@@ -30,7 +30,13 @@
   `extends:` or `once:` line may name `take`.
 - `LogbookService.start` takes `readDriverProcess` (the kernel's reader by
   default) and `now` (the system clock by default).
-- Depends on is_logbook_format ^0.5.2 and is_driver_version_check.
+- **Breaking: a `driver:` line's unit is is_driver_version_check's
+  `UnitName`**: lower-case letters, digits and `-`, an optional
+  `@<instance>`, then `.service`. A table naming a unit outside it (upper
+  case, `_`, `:` or `.` in the name) is refused. A process's unit is read
+  only from a version slice directly under `system.slice` or
+  `intersyntactic.slice`.
+- Depends on is_logbook_format ^0.5.2 and is_driver_version_check ^0.5.0.
 
 ## 0.11.0
 

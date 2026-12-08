@@ -439,8 +439,9 @@ A `driver:` line names a driver's users and the systemd unit each runs in:
 A user serves one driver, in one unit, and a unit runs one user, so a
 table that names a user or a unit twice is refused. A unit is a name,
 then `@` and an instance for a template's unit, then `.service`. The name
-and instance are letters, digits and `:_.-`, and the name is not empty and
-doesn't start with `-`. Several lines for one driver add up.
+and instance are lower-case letters, digits and `-`, and neither is empty:
+is_driver_version_check's `UnitName`, the same grammar the unit read from a
+process's cgroup is parsed with. Several lines for one driver add up.
 Takes, writes on a taken chain, and a driver's users' reads are checked
 against the unit (see Takes).
 
