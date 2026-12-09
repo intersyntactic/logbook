@@ -111,7 +111,8 @@ enum OwnershipKind {
   take,
 
   /// The version a driver's processes must run for their takes to be
-  /// accepted; the latest one for a driver holds.
+  /// accepted; the latest one for a driver holds. A root, or after another
+  /// of its kind, so the same version can be expected again after another.
   driverVersionExpected;
 
   static final _usersAssignedUids = Kind.parse('users-assigned-uids')!;
@@ -156,9 +157,8 @@ enum OwnershipKind {
 /// one of `<previous kinds>`; `-` among them lets it be a root too. Such a
 /// chain takes nothing a line does not allow, so every kind that extends
 /// one needs a line. A kind no line names on the left may be a root freely:
-/// `driver-process-serving`, `driver-process-stopped` and
-/// `driver-version-expected`, say, are roots, and a line naming one of them
-/// without `-` would refuse every one. Chains a trajectory owns, attached
+/// `driver-process-serving` and `driver-process-stopped`, say, are roots,
+/// and a line naming one of them without `-` would refuse every one. Chains a trajectory owns, attached
 /// chains (an attaching root included) and decisions' chains keep their own
 /// rules, which no line changes. `started` and the kinds the service places
 /// may not be named on either side.
@@ -231,10 +231,9 @@ final class SenderTable {
     OwnershipKind.usersAssignedToTrajectory ||
     OwnershipKind.usersAssignedUids ||
     OwnershipKind.decisionOnAction ||
-    OwnershipKind.take => true,
-    OwnershipKind.missionEnded ||
-    OwnershipKind.trajectoryClosed ||
-    OwnershipKind.driverVersionExpected => false,
+    OwnershipKind.take ||
+    OwnershipKind.driverVersionExpected => true,
+    OwnershipKind.missionEnded || OwnershipKind.trajectoryClosed => false,
     null => kind == Kind.outcomeOfProposedAction || writtenByService(kind),
   };
 
@@ -1507,7 +1506,7 @@ final class LogbookService {
     if (header.previous case final previous?) {
       if (assigns) return const RefusedWithoutDetail(.usersAssignedNotRoot);
       if (ownership == OwnershipKind.driverVersionExpected) {
-        return const RefusedWithoutDetail(.kindMayNotFollow);
+        return _refuseVersionFollowing(previous);
       }
       final start = _chainOf[previous]!;
       return switch (_ownerAt(start)) {
@@ -1551,6 +1550,22 @@ final class LogbookService {
       _OwnedByTrajectory(:final trajectory) => _owned(user, trajectory),
     };
   }
+
+  /// Why a `driver-version-expected` may not follow [previous]: only another
+  /// `driver-version-expected` may come before it, so its chain holds
+  /// versions and nothing else, never a trajectory's or a decision's entries.
+  WriteRefusal? _refuseVersionFollowing(ObjectId previous) =>
+      switch (_ownerAt(_chainOf[previous]!)) {
+        _OwnerUnread(:final hole) => RefusedHole(hole),
+        _NoTrajectory()
+            when OwnershipKind.of(_kindOf(previous)) ==
+                OwnershipKind.driverVersionExpected =>
+          null,
+        _NoTrajectory() ||
+        _OwnedByTrajectory() ||
+        _DecisionChain() ||
+        _ServiceChain() => const RefusedWithoutDetail(.kindMayNotFollow),
+      };
 
   /// Why a `users-assigned-to-trajectory` with [body] cannot root a
   /// trajectory's chain: its body is not one, its trajectory was assigned

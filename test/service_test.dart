@@ -2563,6 +2563,10 @@ void main() {
         'extends: turn outcome-of-proposed-action\n',
         'extends: turn read-accepted\n',
         'extends: turn - read-refused\n',
+        'extends: take -\n',
+        'extends: driver-version-expected - driver-version-expected\n',
+        'extends: turn driver-version-expected\n',
+        'once: driver-version-expected\n',
         'once: users-assigned-to-trajectory\n',
         'once: airlock-decision-on-action\n',
         'once: read-refused\n',
@@ -3341,11 +3345,15 @@ void main() {
           'take\n$decision\nuser $as\nnonce ${nonce * 32}\n';
       String outcome(String after, String what) =>
           'outcome-of-proposed-action\n$after\n$what';
-      String expectVersion(String sha) =>
-          'driver-version-expected\n-\ndriver web\nversion $sha-${'c' * 12}\n';
+      String expectVersion(String sha, {String after = '-'}) =>
+          'driver-version-expected\n$after\n'
+          'driver web\nversion $sha-${'c' * 12}\n';
 
       /// The trajectory chain's tip, which the next proposal extends.
       late String tip;
+
+      /// The `driver-version-expected` set up writes, expecting a.
+      late String expectedA;
 
       /// An `Allow` to web on a fresh proposal of the trajectory's.
       Future<String> allowed() async {
@@ -3356,7 +3364,7 @@ void main() {
 
       setUp(() async {
         tip = request;
-        ok(await sendAs(airlock, expectVersion('a' * 40)));
+        expectedA = ok(await sendAs(airlock, expectVersion('a' * 40)));
       });
 
       test('a take from the unit at the expected version hands the chain to '
@@ -3611,7 +3619,46 @@ void main() {
         }
       });
 
-      test('a driver-version-expected is a root, even on a chain its sender '
+      test('a driver-version-expected after another rolls back to a version '
+          'expected before', () async {
+        final d = await allowed();
+        final b = ok(
+          await sendAs(airlock, expectVersion('b' * 40, after: expectedA)),
+        );
+        expect(await sendAs(web, take(d, web)), 'refused wrong-version');
+        // As a root again, a's bytes are the first entry's.
+        expect(
+          await sendAs(airlock, expectVersion('a' * 40)),
+          'refused duplicate $expectedA',
+        );
+        expect(
+          await sendAs(airlock, expectVersion('a' * 40, after: expectedA)),
+          'refused not-tip $b',
+        );
+        ok(await sendAs(airlock, expectVersion('a' * 40, after: b)));
+        ok(await sendAs(web, take(d, web)));
+        // Read back on start: the rollback is still the latest.
+        await restart();
+        final again = await allowed();
+        ok(await sendAs(web, take(again, web, nonce: '2')));
+      });
+
+      test('a driver-version-expected follows only another', () async {
+        final d = await allowed();
+        // A chain no trajectory owns, as the versions' is.
+        final serving = ok(
+          await sendAs(web, 'driver-process-serving\n-\ndriver web\nrun 1'),
+        );
+        for (final previous in [serving, request, d, proposal]) {
+          expect(
+            await sendAs(airlock, expectVersion('b' * 40, after: previous)),
+            'refused kind-may-not-follow',
+            reason: previous,
+          );
+        }
+      });
+
+      test('a driver-version-expected is never on a chain its sender '
           'owns', () async {
         await startWith(
           table.replaceFirst(

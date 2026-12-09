@@ -355,16 +355,16 @@ sender, whatever the table says: naming one as previous is refused
 `-` among the kinds lets the kind be a root too. A kind a line names
 without `-` is refused `kind-may-not-be-root` as a root, so an answer with
 no event is refused. **A kind no line names may be a root freely.**
-`driver-process-serving`, `driver-process-stopped` and `driver-version-expected`
-are roots, so a line naming one of them without `-` would refuse every one.
+`driver-process-serving` and `driver-process-stopped` are roots, so a line
+naming one of them without `-` would refuse every one.
 Several lines for one kind add up.
 
 Chains a trajectory owns, attached chains and decisions' chains keep their
 own rules above, which no line changes: an attaching kind's root attaches
 whatever a line says about it. A table may not name
 `users-assigned-to-trajectory`, `users-assigned-uids`,
-`airlock-decision-on-action`, `outcome-of-proposed-action` or the read
-records anywhere on an `extends:` or `once:` line: where those go is the
+`airlock-decision-on-action`, `take`, `driver-version-expected`,
+`outcome-of-proposed-action` or the read records anywhere on an `extends:` or `once:` line: where those go is the
 service's to say.
 
 ### One of a kind
@@ -525,10 +525,18 @@ driver any more, the user is `refused not-a-user-of-the-driver`, and the
 airlock's user may end the take instead. Anyone else is `refused
 not-owner`.
 
-`driver-version-expected` is a root of two lines, `driver <name>` and
+`driver-version-expected` is two lines, `driver <name>` and
 `version <sha>-<digest>` (`DriverVersionExpectedBody`), from whoever the
 table lets send it: `refused driver-version-expected-body` otherwise. The
-latest one for a driver holds.
+latest one for a driver holds. It is a root or follows another
+`driver-version-expected`, and nothing else: `refused kind-may-not-follow`
+otherwise. So it is never on a trajectory's or a decision's chain, where a
+driver's user could write it, and a version can be expected again after
+another: the same two lines after a different previous are a new entry, so
+rolling back from B to A is not refused `duplicate`. Chain a driver's
+versions one after another, naming the latest as previous, and two
+deploys racing are told `not-tip`, as on any chain.
+`bin/append_driver_version_expected.dart` writes one that way.
 
 The pidfds live in memory, so after a restart a user's first take or write
 on a taken chain makes its process the live one. The kernel reader needs

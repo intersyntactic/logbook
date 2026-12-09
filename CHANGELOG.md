@@ -22,8 +22,9 @@
   accepted only once the trajectory is closed, its mission ended, or the
   logbook's clock is past `valid-until`.
 - **`driver-version-expected`** is read: a body that isn't one is refused
-  `driver-version-expected-body`, one that isn't a root `kind-may-not-follow`,
-  and the latest for a driver is the version
+  `driver-version-expected-body`, one that follows anything but another
+  `driver-version-expected` `kind-may-not-follow`, and the latest for a
+  driver is the version
   its takes must run. A hole after the latest readable one may be a later
   one, so a take is refused `hole` until it heals.
 - **A hole after a trajectory's start ends its `driver-reads:` grant**
@@ -32,7 +33,7 @@
 - **`driver-reads:` outlives close** while a take of an `Allow` to the
   driver on that trajectory has nothing after it.
 - `take` and `driver-version-expected` are ownership kinds, and no
-  `extends:` or `once:` line may name `take`.
+  `extends:`, `once:` or `driver-reads:` line may name either.
 - `LogbookService.start` takes `readDriverProcess` (the kernel's reader by
   default) and `now` (the system clock by default). A reading that finds
   nothing is a `DriverProcessUnread` with a `DriverProcessUnreadReason`.
