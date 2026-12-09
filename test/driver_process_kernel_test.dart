@@ -58,6 +58,22 @@ void main() {
     );
   });
 
+  test('a running peer whose cgroup cannot be read says so', () async {
+    final client = await Socket.connect(server.address, 0);
+    addTearDown(client.destroy);
+    final peer = await nextPeer();
+    addTearDown(peer.destroy);
+
+    expect(
+      driverProcessFromKernel(peer, readCgroup: (_) => null),
+      isA<DriverProcessUnread>().having(
+        (r) => r.reason,
+        'reason',
+        DriverProcessUnreadReason.cgroupUnreadable,
+      ),
+    );
+  });
+
   // GitHub's runners have systemd and passwordless sudo; a developer's
   // machine may not, but CI never skips it.
   bool canStartUnits;

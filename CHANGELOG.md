@@ -40,7 +40,9 @@
   `extends:`, `once:` or `driver-reads:` line may name either.
 - `LogbookService.start` takes `readDriverProcess` (the kernel's reader by
   default) and `now` (the system clock by default). A reading that finds
-  nothing is a `DriverProcessUnread` with a `DriverProcessUnreadReason`.
+  nothing is a `DriverProcessUnread` with a `DriverProcessUnreadReason`;
+  a running process whose cgroup can't be read is `cgroupUnreadable`, not
+  `notInAVersionSlice`.
 - **Breaking: a `driver:` line's unit is is_driver_version_check's
   `UnitName`**: lower-case letters, digits and `-`, an optional
   `@<instance>`, then `.service`. A table naming a unit outside it (upper

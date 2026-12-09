@@ -53,6 +53,9 @@ enum DriverProcessUnreadReason {
   /// Running, but its cgroup is not a version slice with a service in it.
   notInAVersionSlice,
 
+  /// Running, but its cgroup could not be read.
+  cgroupUnreadable,
+
   /// It ended, or its pid changed hands, while its cgroup was read.
   endedWhileRead,
 }
@@ -95,8 +98,12 @@ typedef DriverProcessReader = DriverProcessReading Function(Socket socket);
 /// The process on the other end of [socket], read from the running kernel:
 /// its pidfd, then its cgroup by its pid, then the pidfd again, so the cgroup
 /// read is that process's and not one that took its pid in between. Unread
-/// off Linux and on kernels without `SO_PEERPIDFD`.
-DriverProcessReading driverProcessFromKernel(Socket socket) {
+/// off Linux and on kernels without `SO_PEERPIDFD`. [readCgroup] reads a
+/// pid's cgroup, null when it can't.
+DriverProcessReading driverProcessFromKernel(
+  Socket socket, {
+  String? Function(int pid) readCgroup = cgroupFromProc,
+}) {
   final Pidfd pidfd;
   switch (Pidfd.ofSocket(socket)) {
     case PeerPidfdOpened(pidfd: final opened):
@@ -115,15 +122,13 @@ DriverProcessReading driverProcessFromKernel(Socket socket) {
       process.close();
       return const DriverProcessUnread(.notRunning);
   }
-  String? cgroup;
-  try {
-    cgroup = File('/proc/$pid/cgroup').readAsStringSync();
-  } on FileSystemException {
-    cgroup = null;
-  }
+  final cgroup = readCgroup(pid);
   if (process.life() case Alive(pid: final still) when still == pid) {
-    final version = cgroup == null ? null : DriverVersion.parse(cgroup);
-    if (version != null) {
+    if (cgroup == null) {
+      process.close();
+      return const DriverProcessUnread(.cgroupUnreadable);
+    }
+    if (DriverVersion.parse(cgroup) case final version?) {
       if (DriverProcessRead.of(process, version) case final read?) return read;
     }
     process.close();
@@ -131,6 +136,15 @@ DriverProcessReading driverProcessFromKernel(Socket socket) {
   }
   process.close();
   return const DriverProcessUnread(.endedWhileRead);
+}
+
+/// [pid]'s cgroup, as `/proc` gives it; null when it can't be read.
+String? cgroupFromProc(int pid) {
+  try {
+    return File('/proc/$pid/cgroup').readAsStringSync();
+  } on FileSystemException {
+    return null;
+  }
 }
 
 final class _KernelProcess implements DriverProcess {
