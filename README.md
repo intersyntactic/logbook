@@ -535,8 +535,19 @@ driver's user could write it, and a version can be expected again after
 another: the same two lines after a different previous are a new entry, so
 rolling back from B to A is not refused `duplicate`. Chain a driver's
 versions one after another, naming the latest as previous, and two
-deploys racing are told `not-tip`, as on any chain.
-`bin/append_driver_version_expected.dart` writes one that way.
+deploys racing are told `not-tip`, as on any chain. This writes one that
+way, run as the user the table lets send the kind, who also needs a
+`reads:` line for it:
+
+    dart run is_logbook:append_driver_version_expected \
+      --read-socket=PATH --write-socket=PATH \
+      --driver=web --version=<40 hex>-<12 hex>
+
+It reads the driver's versions, writes after the newest (writing nothing
+when the newest is this version already) and prints `ok <entry>`. It
+exits 64 on a bad argument, 65 when the logbook refused it or could not
+be read, and 75 when no answer said whether it is in; running it again
+settles a 75.
 
 The pidfds live in memory, so after a restart a user's first take or write
 on a taken chain makes its process the live one. The kernel reader needs
@@ -741,3 +752,8 @@ The service also imports
 [`is_unix_socket_user_check`](https://pub.dev/packages/is_unix_socket_user_check),
 which reads who is on the other end of its sockets. It decides who may
 write and who may read, so its code is in the code hash too.
+
+`bin/append_driver_version_expected.dart` talks to the service through
+[`is_logbook_client`](https://pub.dev/packages/is_logbook_client), as any
+sender does. It is in `bin/`, so neither it nor the client is in the code
+hash: the service checks what it sends.

@@ -10,6 +10,10 @@
   before any `hole`), `trajectory-closed` or `mission-ended`,
   `not-in-the-driver-unit`, `taking-driver-process-alive` and
   `wrong-version`.
+- **`bin/append_driver_version_expected.dart`** writes a driver's
+  expected version after its newest, so a rollback lands, and writes
+  nothing when the newest is that version already. is_logbook now depends
+  on is_logbook_client for it, outside the code hash.
 - **The unit check.** Takes, writes on a taken chain and a driver's users'
   reads are accepted only from a process in the unit the user's `driver:`
   line names, read from the kernel through `SO_PEERPIDFD`. The service
