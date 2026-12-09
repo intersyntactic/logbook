@@ -207,6 +207,41 @@ void main() {
     expect(await send(socket, 'turn\nnot-a-hash\nx'), startsWith('refused'));
   });
 
+  test('close ends a write it is still reading, unanswered', () async {
+    final accepted = Completer<void>();
+    await service.close();
+    service = await LogbookService.start(
+      Logbook.open(dir)!,
+      SenderTable.parse(bytesOf('5001 turn\n')),
+      socket,
+      readSocket: readSocket,
+      // Read once the service holds the connection, so close comes after.
+      socketUserReader: SocketUserReader(
+        kernel: Kernel.linux,
+        readOption: (_, _) {
+          if (!accepted.isCompleted) accepted.complete();
+          return Uint8List(12)
+            ..buffer.asByteData().setUint32(4, 5001, Endian.host);
+        },
+        overflowUid: () => 65534,
+      ),
+    );
+    final client = await Socket.connect(
+      InternetAddress(socket.path, type: InternetAddressType.unix),
+      0,
+    );
+    client.add(bytesOf('turn\n-\nsent after close'));
+    await accepted.future;
+    await service.close();
+    await client.close().catchError((_) => client);
+    final answer = await utf8.decoder
+        .bind(client)
+        .join()
+        .catchError((_) => '');
+    expect(answer, isEmpty);
+    expect(File('${dir.path}/entries').lengthSync() ~/ 96, 2);
+  });
+
   group('the read socket', () {
     String ok(String answer) => answer.substring('ok '.length);
 

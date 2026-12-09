@@ -635,6 +635,13 @@ final class LogbookService {
   File? _readSocket;
   ServerSocket? _readServer;
 
+  /// The write connections accepted and not yet answered, which [close]
+  /// ends unanswered.
+  final _accepted = <Socket>{};
+
+  /// Set by [close]: no request is answered after it.
+  var _closing = false;
+
   /// Each entry in a chain, mapped to the entry that starts its chain.
   final _chainOf = <ObjectId, ObjectId>{};
 
@@ -834,6 +841,11 @@ final class LogbookService {
   /// Stops listening, ends its subscribers, removes the sockets
   /// and closes the logbook.
   Future<void> close() async {
+    _closing = true;
+    // A copy: destroying one ends its _serve, which removes it from the set.
+    for (final socket in _accepted.toList()) {
+      socket.destroy();
+    }
     await _server.close();
     await _readServer?.close();
     _reads?.close();
@@ -1647,6 +1659,11 @@ final class LogbookService {
       ]);
 
   Future<void> _serve(Socket socket) async {
+    if (_closing) {
+      socket.destroy();
+      return;
+    }
+    _accepted.add(socket);
     final reading = _socketUserReader.read(socket);
     final process = _SenderProcess(() => _readDriverProcess(socket));
     final request = BytesBuilder(copy: false);
@@ -1659,6 +1676,8 @@ final class LogbookService {
         }
         request.add(chunk);
       }
+      // Closed while it was read: the logbook takes nothing more.
+      if (_closing) return;
       final answer = tooLarge
           ? const RefusedWithoutDetail(.tooLarge)
           : _answer(reading, request.takeBytes(), process);
@@ -1667,6 +1686,7 @@ final class LogbookService {
     } on SocketException {
       socket.destroy();
     } finally {
+      _accepted.remove(socket);
       process.done();
     }
   }
