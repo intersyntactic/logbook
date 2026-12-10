@@ -230,15 +230,16 @@ void main() {
       InternetAddress(socket.path, type: InternetAddressType.unix),
       0,
     );
+    // Linux resets the connection the service ends, macOS closes it: either
+    // is no answer. Both are listened for before close, so neither is lost.
+    final answer = utf8.decoder.bind(client).join().catchError((_) => '');
+    final ended = client.done.then<void>((_) {}, onError: (_) {});
     client.add(bytesOf('turn\n-\nsent after close'));
     await accepted.future;
     await service.close();
-    await client.close().catchError((_) => client);
-    final answer = await utf8.decoder
-        .bind(client)
-        .join()
-        .catchError((_) => '');
-    expect(answer, isEmpty);
+    await client.close().then<void>((_) {}, onError: (_) {});
+    await ended;
+    expect(await answer, isEmpty);
     expect(File('${dir.path}/entries').lengthSync() ~/ 96, 2);
   });
 
