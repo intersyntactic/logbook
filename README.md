@@ -529,9 +529,10 @@ not-owner`.
 `version <sha>-<digest>` (`DriverVersionExpectedBody`), from whoever the
 table lets send it: `refused driver-version-expected-body` otherwise. The
 latest one for a driver holds. It is a root or follows another
-`driver-version-expected`, and nothing else: `refused kind-may-not-follow`
-otherwise. So it is never on a trajectory's or a decision's chain, where a
-driver's user could write it, and a version can be expected again after
+`driver-version-expected` naming the same driver, and nothing else:
+`refused kind-may-not-follow` otherwise. So it is never on a trajectory's
+or a decision's chain, where a driver's user could write it, each driver's
+versions are a chain of their own, and a version can be expected again after
 another: the same two lines after a different previous are a new entry, so
 rolling back from B to A is not refused `duplicate`. Chain a driver's
 versions one after another, naming the latest as previous, and two

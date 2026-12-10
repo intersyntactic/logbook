@@ -704,6 +704,10 @@ final class LogbookService {
   final _expectedVersion =
       <DriverName, ({DriverVersion version, ObjectId entry})>{};
 
+  /// Each readable `driver-version-expected`, mapped to the driver it names,
+  /// so a driver's versions are one chain that holds no other driver's.
+  final _versionDriverOf = <ObjectId, DriverName>{};
+
   /// The decision chains whose take nothing has followed yet.
   final _openTakes = <_DecisionChain>{};
 
@@ -884,6 +888,7 @@ final class LogbookService {
     _allowedDrivers.clear();
     _kindsHeld.clear();
     _expectedVersion.clear();
+    _versionDriverOf.clear();
     _openTakes.clear();
     _uids.clear();
     final entries = File('${logbook.dir.path}/entries');
@@ -1109,6 +1114,7 @@ final class LogbookService {
           version: expected.version,
           entry: entry,
         );
+        _versionDriverOf[entry] = expected.driver;
       }
     } else if (header.previous != null) {
       return;
@@ -1518,7 +1524,7 @@ final class LogbookService {
     if (header.previous case final previous?) {
       if (assigns) return const RefusedWithoutDetail(.usersAssignedNotRoot);
       if (ownership == OwnershipKind.driverVersionExpected) {
-        return _refuseVersionFollowing(previous);
+        return _refuseVersionFollowing(previous, body);
       }
       final start = _chainOf[previous]!;
       return switch (_ownerAt(start)) {
@@ -1563,21 +1569,24 @@ final class LogbookService {
     };
   }
 
-  /// Why a `driver-version-expected` may not follow [previous]: only another
-  /// `driver-version-expected` may come before it, so its chain holds
-  /// versions and nothing else, never a trajectory's or a decision's entries.
-  WriteRefusal? _refuseVersionFollowing(ObjectId previous) =>
-      switch (_ownerAt(_chainOf[previous]!)) {
-        _OwnerUnread(:final hole) => RefusedHole(hole),
-        _NoTrajectory()
-            when OwnershipKind.of(_kindOf(previous)) ==
-                OwnershipKind.driverVersionExpected =>
-          null,
-        _NoTrajectory() ||
-        _OwnedByTrajectory() ||
-        _DecisionChain() ||
-        _ServiceChain() => const RefusedWithoutDetail(.kindMayNotFollow),
-      };
+  /// Why a `driver-version-expected` with [body] may not follow [previous]:
+  /// only one naming the same driver may come before it, so a driver's
+  /// versions are a chain of their own, holding nothing else and no other
+  /// driver's versions.
+  WriteRefusal? _refuseVersionFollowing(ObjectId previous, Uint8List body) {
+    final previousDriver = _versionDriverOf[previous];
+    return switch (_ownerAt(_chainOf[previous]!)) {
+      _OwnerUnread(:final hole) => RefusedHole(hole),
+      _NoTrajectory()
+          when previousDriver != null &&
+              previousDriver == DriverVersionExpectedBody.parse(body)?.driver =>
+        null,
+      _NoTrajectory() ||
+      _OwnedByTrajectory() ||
+      _DecisionChain() ||
+      _ServiceChain() => const RefusedWithoutDetail(.kindMayNotFollow),
+    };
+  }
 
   /// Why a `users-assigned-to-trajectory` with [body] cannot root a
   /// trajectory's chain: its body is not one, its trajectory was assigned

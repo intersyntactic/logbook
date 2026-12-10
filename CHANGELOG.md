@@ -27,7 +27,8 @@
   logbook's clock is past `valid-until`.
 - **`driver-version-expected`** is read: a body that isn't one is refused
   `driver-version-expected-body`, one that follows anything but another
-  `driver-version-expected` `kind-may-not-follow`, and the latest for a
+  `driver-version-expected` naming the same driver `kind-may-not-follow`,
+  so each driver's versions are a chain of their own, and the latest for a
   driver is the version
   its takes must run. A hole after the latest readable one may be a later
   one, so a take is refused `hole` until it heals.

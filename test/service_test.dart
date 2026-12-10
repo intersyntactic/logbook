@@ -3381,9 +3381,13 @@ void main() {
           'take\n$decision\nuser $as\nnonce ${nonce * 32}\n';
       String outcome(String after, String what) =>
           'outcome-of-proposed-action\n$after\n$what';
-      String expectVersion(String sha, {String after = '-'}) =>
+      String expectVersion(
+        String sha, {
+        String after = '-',
+        String driver = 'web',
+      }) =>
           'driver-version-expected\n$after\n'
-          'driver web\nversion $sha-${'c' * 12}\n';
+          'driver $driver\nversion $sha-${'c' * 12}\n';
 
       /// The trajectory chain's tip, which the next proposal extends.
       late String tip;
@@ -3679,7 +3683,39 @@ void main() {
         ok(await sendAs(web, take(again, web, nonce: '2')));
       });
 
-      test('a driver-version-expected follows only another', () async {
+      test('a driver-version-expected follows only another of its '
+          "driver's", () async {
+        // Another driver's versions are their own chain, so a deploy that
+        // writes after its driver's newest is never left behind a tip.
+        expect(
+          await sendAs(
+            airlock,
+            expectVersion('b' * 40, after: expectedA, driver: 'files'),
+          ),
+          'refused kind-may-not-follow',
+        );
+        final filesA = ok(
+          await sendAs(airlock, expectVersion('a' * 40, driver: 'files')),
+        );
+        ok(
+          await sendAs(
+            airlock,
+            expectVersion('b' * 40, after: filesA, driver: 'files'),
+          ),
+        );
+        final webB = ok(
+          await sendAs(airlock, expectVersion('b' * 40, after: expectedA)),
+        );
+        // Read back on start: which driver each version names.
+        await restart();
+        expect(
+          await sendAs(
+            airlock,
+            expectVersion('c' * 40, after: webB, driver: 'files'),
+          ),
+          'refused kind-may-not-follow',
+        );
+        ok(await sendAs(airlock, expectVersion('c' * 40, after: webB)));
         final d = await allowed();
         // A chain no trajectory owns, as the versions' is.
         final serving = ok(
