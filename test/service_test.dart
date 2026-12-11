@@ -3601,6 +3601,22 @@ void main() {
         );
       });
 
+      test('a driver\'s serving and stopped are never held up by its user\'s '
+          'live process', () async {
+        // file_driver's bin/stopped writes once and exits, with no retry.
+        ok(await sendAs(web, take(await allowed(), web)));
+        pid = 101;
+        unknown.add(100);
+        for (final kind in [
+          'driver-process-stopped',
+          'driver-process-serving',
+        ]) {
+          ok(await sendAs(web, '$kind\n-\ndriver web\nrun 1'));
+        }
+        unknown.clear();
+        ok(await sendAs(web, 'driver-process-stopped\n-\ndriver web\nrun 2'));
+      });
+
       test('after a restart, a user\'s first write sets its live '
           'process', () async {
         final d1 = await allowed();
