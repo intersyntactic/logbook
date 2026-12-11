@@ -3201,9 +3201,12 @@ void main() {
 
     late String proposal, request;
 
-    String allow(String on, String driver) =>
+    /// An `Allow` on [on] to [driver], listing [reads] for its driver to
+    /// read.
+    String allow(String on, String driver, {List<String> reads = const []}) =>
         'airlock-decision-on-action\n-\n$on\ndriver $driver\n'
-        'valid-until $validUntil\nallowed';
+        'valid-until $validUntil\n'
+        '${[for (final read in reads) 'reads $read\n'].join()}allowed';
 
     setUp(() async {
       user = loop;
@@ -3313,9 +3316,9 @@ void main() {
       });
 
       test("driver-reads: kinds are reached by get, from an Allow to the "
-          'driver until the trajectory closes', () async {
+          'driver that lists them, until the trajectory closes', () async {
         expect(await getsAs(web, request), isFalse);
-        ok(await sendAs(airlock, allow(proposal, 'web')));
+        ok(await sendAs(airlock, allow(proposal, 'web', reads: [request])));
         expect(await getsAs(web, request), isTrue);
         // Never by subscribing: that grant starts after what it covers.
         expect(
@@ -3351,7 +3354,7 @@ void main() {
       });
 
       test('ending the mission ends the driver-reads: grant', () async {
-        ok(await sendAs(airlock, allow(proposal, 'web')));
+        ok(await sendAs(airlock, allow(proposal, 'web', reads: [request])));
         expect(await getsAs(web, request), isTrue);
         await startWith(
           table.replaceFirst('trajectory-closed', 'mission-ended'),
@@ -3361,12 +3364,85 @@ void main() {
       });
 
       test('an Allow to another driver opens no driver-reads: grant', () async {
-        ok(await sendAs(airlock, allow(proposal, 'files')));
+        ok(await sendAs(airlock, allow(proposal, 'files', reads: [request])));
         expect(await getsAs(web, request), isFalse);
       });
 
+      test('driver-reads: reaches only what an Allow to the driver lists, '
+          'never the rest of its trajectory', () async {
+        // Another request on the trajectory, allowed to another driver, and
+        // one never decided.
+        final second = ok(
+          await sendAs(loop, 'proposed\n$request\ncall another model'),
+        );
+        final toFiles = ok(
+          await sendAs(loop, 'model-request\n$second\nfor files'),
+        );
+        final undecided = ok(
+          await sendAs(loop, 'model-request\n$toFiles\nnever decided'),
+        );
+        ok(await sendAs(airlock, allow(second, 'files', reads: [toFiles])));
+        ok(await sendAs(airlock, allow(proposal, 'web', reads: [request])));
+        expect(await getsAs(web, request), isTrue);
+        expect(await getsAs(web, toFiles), isFalse);
+        expect(await getsAs(web, undecided), isFalse);
+        // An Allow that lists nothing reaches nothing.
+        final third = ok(await sendAs(loop, 'proposed\n$undecided\nask again'));
+        ok(await sendAs(airlock, allow(third, 'web')));
+        expect(await getsAs(web, undecided), isFalse);
+      });
+
+      test('an Allow lists only entries on its own trajectory', () async {
+        // 5010 is another trajectory's loop user.
+        await startWith('${table}5010 model-request\n');
+        final elsewhere = ok(
+          await sendAs(
+            loop,
+            'users-assigned-to-trajectory\n-\n'
+            '{"trajectory":"${'e' * 64}","mission":"$mission",'
+            '"loopUser":"5010","suit":"5020"}',
+          ),
+        );
+        final theirs = ok(
+          await sendAs(5010, 'model-request\n$elsewhere\nnot yours'),
+        );
+        final unknownEntry = 'f' * 64;
+        expect(
+          await sendAs(airlock, allow(proposal, 'web', reads: [unknownEntry])),
+          'refused unknown $unknownEntry',
+        );
+        expect(
+          await sendAs(airlock, allow(proposal, 'web', reads: [theirs])),
+          'refused reads-not-on-trajectory $theirs',
+        );
+        // A decision's chain is its driver's alone.
+        final toFiles = ok(
+          await sendAs(airlock, allow(request, 'files', reads: [request])),
+        );
+        expect(
+          await sendAs(airlock, allow(proposal, 'web', reads: [toFiles])),
+          'refused reads-not-on-trajectory $toFiles',
+        );
+        // A lost entry may be on any chain. It comes before the proposal,
+        // so only the listing waits on it.
+        final later = ok(
+          await sendAs(loop, 'proposed\n$request\ncall a model again'),
+        );
+        File(
+          '${dir.path}/objects/${theirs.substring(0, 2)}/${theirs.substring(2)}',
+        ).deleteSync();
+        await restart();
+        expect(
+          await sendAs(airlock, allow(later, 'web', reads: [theirs])),
+          'refused hole $theirs',
+        );
+        ok(await sendAs(airlock, allow(later, 'web', reads: [request])));
+      });
+
       test('a restart reads the grants back', () async {
-        final toWeb = ok(await sendAs(airlock, allow(proposal, 'web')));
+        final toWeb = ok(
+          await sendAs(airlock, allow(proposal, 'web', reads: [request])),
+        );
         await restart();
         expect(await getsAs(web, toWeb), isTrue);
         expect(await getsAs(web, request), isTrue);
@@ -3399,7 +3475,7 @@ void main() {
       Future<String> allowed() async {
         final p = ok(await sendAs(loop, 'proposed\n$tip\nanother'));
         tip = p;
-        return ok(await sendAs(airlock, allow(p, 'web')));
+        return ok(await sendAs(airlock, allow(p, 'web', reads: [request])));
       }
 
       setUp(() async {

@@ -180,11 +180,12 @@ packages:
   is_logbook_format:
     dependency: "direct main"
     description:
-      name: is_logbook_format
-      sha256: "76a4bb28b868c49f51953760f20201733105c83f862ff93ce197897a90931dde"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.5.2"
+      path: "."
+      ref: "31af053b3d0f3a8d8a44ab6beecf0f2bccec9888"
+      resolved-ref: "31af053b3d0f3a8d8a44ab6beecf0f2bccec9888"
+      url: "https://github.com/intersyntactic/logbook_format.git"
+    source: git
+    version: "0.6.0"
   is_shapes:
     dependency: transitive
     description:
