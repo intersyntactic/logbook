@@ -3500,7 +3500,7 @@ void main() {
 
       test('a lost driver-version-expected after the latest readable one '
           'refuses takes until it heals', () async {
-        final expectB = expectVersion('b' * 40);
+        final expectB = expectVersion('b' * 40, after: expectedA);
         final b = ok(await sendAs(airlock, expectB));
         final d = await allowed();
         File('${dir.path}/objects/${b.substring(0, 2)}/${b.substring(2)}')
@@ -3638,7 +3638,7 @@ void main() {
 
       test('a take runs the latest version expected for its driver', () async {
         final d = await allowed();
-        ok(await sendAs(airlock, expectVersion('b' * 40)));
+        ok(await sendAs(airlock, expectVersion('b' * 40, after: expectedA)));
         expect(await sendAs(web, take(d, web)), 'refused wrong-version');
         running = 'b' * 40;
         ok(await sendAs(web, take(d, web)));
@@ -3744,6 +3744,39 @@ void main() {
             reason: previous,
           );
         }
+      });
+
+      test("only a driver's first driver-version-expected is a root, so "
+          'its versions are one chain', () async {
+        // web's first is expectedA: a second root would start another chain.
+        expect(
+          await sendAs(airlock, expectVersion('b' * 40)),
+          'refused kind-may-not-be-root',
+        );
+        ok(await sendAs(airlock, expectVersion('a' * 40, driver: 'files')));
+        // Read back on start: which drivers have a first version.
+        await restart();
+        for (final driver in ['web', 'files']) {
+          expect(
+            await sendAs(airlock, expectVersion('c' * 40, driver: driver)),
+            'refused kind-may-not-be-root',
+            reason: driver,
+          );
+        }
+      });
+
+      test('a driver with no readable version gets no first one while an '
+          'entry is lost, which may be it', () async {
+        final lost = ok(
+          await sendAs(airlock, expectVersion('a' * 40, driver: 'files')),
+        );
+        File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
+            .deleteSync();
+        await restart();
+        expect(
+          await sendAs(airlock, expectVersion('b' * 40, driver: 'files')),
+          'refused hole $lost',
+        );
       });
 
       test('a driver-version-expected is never on a chain its sender '

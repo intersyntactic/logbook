@@ -16,8 +16,9 @@
 /// It prints `ok <entry>` and exits 0 when the version is the driver's
 /// newest, written now or already; 64 for a bad argument; 65 when the
 /// logbook refused it or could not be read, saying why; 75 when it was sent
-/// but no answer said whether it is in. Running it again settles a 75: it
-/// reads the newest first, so it never writes the same version twice.
+/// but no answer said whether it is in, or when other versions kept getting
+/// in first. Running it again settles a 75: it reads the newest first, so
+/// it never writes the same version twice.
 library;
 
 import 'dart:io';
@@ -27,7 +28,8 @@ import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_driver_version_check/is_driver_version_check.dart'
     show DriverVersion, DriverVersionExpectedBody;
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart' show DriverName, Kind;
+import 'package:is_logbook_format/is_logbook_format.dart'
+    show DriverName, Kind, RefusalWithoutDetail, RefusedWithoutDetail;
 
 const _options = {'read-socket', 'write-socket', 'driver', 'version'};
 
@@ -68,6 +70,12 @@ Future<void> main(List<String> arguments) async {
       _exit(why, 65);
     case VersionMayOrMayNotBeExpected(:final why):
       _exit('it may or may not be in ($why); run this again to settle it', 75);
+    case OtherVersionsKeptGettingIn(:final attempts):
+      _exit(
+        'other versions got in first $attempts times, so it is not in; '
+        'run this again',
+        75,
+      );
   }
 }
 
@@ -104,10 +112,19 @@ final class VersionMayOrMayNotBeExpected extends VersionExpectedOutcome {
   final String why;
 }
 
+/// Not in: another version of the driver got in first on each of
+/// [attempts] tries. Nothing refused it, so running again may place it.
+final class OtherVersionsKeptGettingIn extends VersionExpectedOutcome {
+  const OtherVersionsKeptGettingIn(this.attempts);
+
+  final int attempts;
+}
+
 /// Writes [expected] after its driver's newest `driver-version-expected`, or
 /// as the first. It reads them with [subscribe] until caught up and sends
 /// with [send]; when another version gets in between, the logbook answers
-/// [NotTip], and it reads again, up to [attempts] times.
+/// [NotTip], or `kind-may-not-be-root` when it was the driver's first, and
+/// it reads again, up to [attempts] times.
 Future<VersionExpectedOutcome> appendDriverVersionExpected({
   required Stream<Subscribed> Function(Set<Kind> kinds) subscribe,
   required Future<WriteResult> Function(
@@ -137,7 +154,12 @@ Future<VersionExpectedOutcome> appendDriverVersionExpected({
     )) {
       case Written(:final entry) || AlreadyRecorded(:final entry):
         return VersionExpected(entry);
-      case NotTip():
+      case NotTip() ||
+          WriteRefused(
+            refusal: RefusedWithoutDetail(
+              reason: RefusalWithoutDetail.kindMayNotBeRoot,
+            ),
+          ):
         continue;
       case WriteRefused(:final why):
         return VersionNotExpected('the logbook refused it: $why');
@@ -145,9 +167,7 @@ Future<VersionExpectedOutcome> appendDriverVersionExpected({
         return VersionMayOrMayNotBeExpected(why);
     }
   }
-  return VersionNotExpected(
-    'the driver\'s versions moved on $attempts times before this one got in',
-  );
+  return OtherVersionsKeptGettingIn(attempts);
 }
 
 /// [driver]'s newest `driver-version-expected` once [subscribe] has caught

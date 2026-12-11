@@ -12,7 +12,9 @@
   `wrong-version`.
 - **`bin/append_driver_version_expected.dart`** writes a driver's
   expected version after its newest, so a rollback lands, and writes
-  nothing when the newest is that version already. is_logbook now depends
+  nothing when the newest is that version already. It reads again on
+  `not-tip` or `kind-may-not-be-root`, and exits 75 when other versions
+  kept getting in first. is_logbook now depends
   on is_logbook_client for it, outside the code hash.
 - **The unit check.** Takes, writes on a taken chain and a driver's users'
   reads are accepted only from a process in the unit the user's `driver:`
@@ -29,9 +31,10 @@
   `driver-version-expected-body`, one that follows anything but another
   `driver-version-expected` naming the same driver `kind-may-not-follow`,
   so each driver's versions are a chain of their own, and the latest for a
-  driver is the version
-  its takes must run. A hole after the latest readable one may be a later
-  one, so a take is refused `hole` until it heals.
+  driver is the version its takes must run. Only a driver's first is a
+  root: a later root is refused `kind-may-not-be-root`, and a first one
+  `hole` while a lost entry may be it. A hole after the latest readable
+  one may be a later one, so a take is refused `hole` until it heals.
 - **A hole after a trajectory's start ends its `driver-reads:` grant**
   until it heals: the hole may be the trajectory's close, its mission's
   end, or what followed a take.

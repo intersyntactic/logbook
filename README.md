@@ -528,15 +528,18 @@ not-owner`.
 `driver-version-expected` is two lines, `driver <name>` and
 `version <sha>-<digest>` (`DriverVersionExpectedBody`), from whoever the
 table lets send it: `refused driver-version-expected-body` otherwise. The
-latest one for a driver holds. It is a root or follows another
-`driver-version-expected` naming the same driver, and nothing else:
+latest one for a driver holds. A driver's first is a root, and no later
+one is: `refused kind-may-not-be-root` once the driver has one, and
+`refused hole` while a lost entry may be it. Every later one follows
+another `driver-version-expected` naming the same driver, and nothing else:
 `refused kind-may-not-follow` otherwise. So it is never on a trajectory's
 or a decision's chain, where a driver's user could write it, each driver's
-versions are a chain of their own, and a version can be expected again after
+versions are one chain of their own, and a version can be expected again after
 another: the same two lines after a different previous are a new entry, so
 rolling back from B to A is not refused `duplicate`. Chain a driver's
 versions one after another, naming the latest as previous, and two
-deploys racing are told `not-tip`, as on any chain. This writes one that
+deploys racing are told `not-tip`, as on any chain, or
+`kind-may-not-be-root` when both wrote the driver's first. This writes one that
 way, run as the user the table lets send the kind, who also needs a
 `reads:` line for it:
 
@@ -547,8 +550,8 @@ way, run as the user the table lets send the kind, who also needs a
 It reads the driver's versions, writes after the newest (writing nothing
 when the newest is this version already) and prints `ok <entry>`. It
 exits 64 on a bad argument, 65 when the logbook refused it or could not
-be read, and 75 when no answer said whether it is in; running it again
-settles a 75.
+be read, and 75 when no answer said whether it is in or other versions
+kept getting in first; running it again settles a 75.
 
 The pidfds live in memory, so after a restart a user's first take or write
 on a taken chain makes its process the live one. The kernel reader needs

@@ -1553,6 +1553,9 @@ final class LogbookService {
     if (assigns) {
       return _refuseUsersAssigned(body);
     }
+    if (ownership == OwnershipKind.driverVersionExpected) {
+      return _senders.refuseRoot(kind) ?? _refuseVersionRoot(body);
+    }
     if (decision != null) return _refuseDecision(decision);
     if (outcome) return const RefusedWithoutDetail(.outcomeNotRoot);
     // An attaching root starts a chain its parent's trajectory owns, which
@@ -1586,6 +1589,22 @@ final class LogbookService {
       _DecisionChain() ||
       _ServiceChain() => const RefusedWithoutDetail(.kindMayNotFollow),
     };
+  }
+
+  /// Why a `driver-version-expected` with [body] may not be a root: only a
+  /// driver's first version is, so its versions are one chain, and a deploy
+  /// racing another to write the first hears it. A hole may be that first
+  /// version, lost.
+  WriteRefusal? _refuseVersionRoot(Uint8List body) {
+    final driver = DriverVersionExpectedBody.parse(body)?.driver;
+    if (driver == null) {
+      return const RefusedWithoutDetail(.driverVersionExpectedBody);
+    }
+    if (_expectedVersion.containsKey(driver)) {
+      return const RefusedWithoutDetail(.kindMayNotBeRoot);
+    }
+    if (_holes.firstOrNull case final hole?) return RefusedHole(hole);
+    return null;
   }
 
   /// Why a `users-assigned-to-trajectory` with [body] cannot root a

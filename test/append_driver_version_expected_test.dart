@@ -59,6 +59,7 @@ void main() {
     VersionExpected(:final entry) => entry,
     VersionNotExpected(:final why) ||
     VersionMayOrMayNotBeExpected(:final why) => fail(why),
+    OtherVersionsKeptGettingIn(:final attempts) => fail('$attempts tries'),
   };
 
   /// Each `driver-version-expected` in the logbook, in order: its entry,
@@ -124,6 +125,49 @@ void main() {
     final written = await versions();
     expect(written.map((v) => v.id), [a, b, c]);
     expect(written.map((v) => v.previous), [null, a, b]);
+  });
+
+  test('reads again when another first version gets in first', () async {
+    var slipped = false;
+    late ObjectId a;
+    final b = expectedAt(
+      await append(
+        expecting('web', 'b'),
+        send: (kind, body, {previous}) async {
+          if (!slipped) {
+            slipped = true;
+            a = expectedAt(await append(expecting('web', 'a')));
+          }
+          return writer.write(kind, body, previous: previous);
+        },
+      ),
+    );
+    final written = await versions();
+    expect(written.map((v) => v.id), [a, b]);
+    expect(written.map((v) => v.previous), [null, a]);
+  });
+
+  test('says other versions kept getting in first, and is not in', () async {
+    final a = expectedAt(await append(expecting('web', 'a')));
+    var slipped = 0;
+    final outcome = await append(
+      expecting('web', '0'),
+      send: (kind, body, {previous}) async {
+        slipped++;
+        await append(expecting('web', String.fromCharCode(0x61 + slipped)));
+        return writer.write(kind, body, previous: previous);
+      },
+    );
+    expect(
+      outcome,
+      isA<OtherVersionsKeptGettingIn>().having((o) => o.attempts, 'tries', 5),
+    );
+    final written = await versions();
+    expect(written.first.id, a);
+    expect(
+      written.map((v) => v.body),
+      isNot(contains(ascii.decode(expecting('web', '0').encode()))),
+    );
   });
 
   test('says why the logbook refused it', () async {
