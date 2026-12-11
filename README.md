@@ -85,13 +85,13 @@ relative directory is resolved when the logbook opens.
 ## Checking it
 
 The code hash is the sha256 of what `shasum -a 256` prints for the `lib/`
-files of this package and of the `is_content_id`, `is_logbook_format` and
-`is_unix_socket_user_check` it runs with, each path under its package's
+files of this package and of the `is_content_id`, `is_driver_version_check`,
+`is_logbook_format` and `is_unix_socket_user_check` it runs with, each path under its package's
 name, so it can be checked without running any of its
 code. From the root of this package, or of an app that uses it, after
 `dart pub get`:
 
-    (cd .dart_tool && for p in is_content_id is_logbook is_logbook_format is_unix_socket_user_check; do
+    (cd .dart_tool && for p in is_content_id is_driver_version_check is_logbook is_logbook_format is_unix_socket_user_check; do
       r=$(sed -n "/\"name\": \"$p\"/{n;s|.*\"rootUri\": \"\(file://\)\{0,1\}\(.*\)\",|\2|p;}" package_config.json)
       (cd "$r/lib" && find . -type f -name '*.dart' -print0 | LC_ALL=C sort -z |
         xargs -0 shasum -a 256 | sed "s|  \./|  ./$p/|")
@@ -355,16 +355,16 @@ sender, whatever the table says: naming one as previous is refused
 `-` among the kinds lets the kind be a root too. A kind a line names
 without `-` is refused `kind-may-not-be-root` as a root, so an answer with
 no event is refused. **A kind no line names may be a root freely.**
-`driver-process-serving`, `driver-process-stopped` and `driver-version-expected`
-are roots, so a line naming one of them without `-` would refuse every one.
+`driver-process-serving` and `driver-process-stopped` are roots, so a line
+naming one of them without `-` would refuse every one.
 Several lines for one kind add up.
 
 Chains a trajectory owns, attached chains and decisions' chains keep their
 own rules above, which no line changes: an attaching kind's root attaches
 whatever a line says about it. A table may not name
 `users-assigned-to-trajectory`, `users-assigned-uids`,
-`airlock-decision-on-action`, `outcome-of-proposed-action` or the read
-records anywhere on an `extends:` or `once:` line: where those go is the
+`airlock-decision-on-action`, `take`, `driver-version-expected`,
+`outcome-of-proposed-action` or the read records anywhere on an `extends:` or `once:` line: where those go is the
 service's to say.
 
 ### One of a kind
@@ -411,7 +411,12 @@ starts a fresh logbook: none of an older logbook's chains carry across.
   entry and after close, since it dispatches nothing.
 - Until a take, only a user the table lets send decisions may extend a
   decision's chain (`refused not-owner` otherwise), and closing never
-  freezes it, so the airlock can always end it with an outcome.
+  freezes it, so the airlock can always end it with an outcome. Its first
+  extension of an `Allow` ends the `Allow` untaken, so it is accepted only
+  once no take can land: the trajectory closed, its mission ended, or the
+  logbook's clock past `valid-until`. Before that it is `refused not-yet`,
+  which is worth retrying. A deny's outcome waits on nothing. After a take
+  the chain is the taking user's (see Takes).
 - `outcome-of-proposed-action` extends a decision's chain and nothing else:
   as a root, or after any other entry, it is `refused outcome-not-root`.
 - A decision is refused `hole <id>` while a hole comes after the entry it
@@ -434,10 +439,11 @@ A `driver:` line names a driver's users and the systemd unit each runs in:
 A user serves one driver, in one unit, and a unit runs one user, so a
 table that names a user or a unit twice is refused. A unit is a name,
 then `@` and an instance for a template's unit, then `.service`. The name
-and instance are letters, digits and `:_.-`, and the name is not empty and
-doesn't start with `-`. Several lines for one driver add up.
-The logbook doesn't yet check that a sender runs in its unit: that comes
-with takes.
+and instance are lower-case letters, digits and `-`, and neither is empty:
+is_driver_version_check's `UnitName`, the same grammar the unit read from a
+process's cgroup is parsed with. Several lines for one driver add up.
+Takes, writes on a taken chain, and a driver's users' reads are checked
+against the unit (see Takes).
 
 - A `driver-process-serving` or `driver-process-stopped` whose body has no
   whole `driver <name>` first line is refused `driver-line`. One from a
@@ -456,9 +462,11 @@ with takes.
       driver: chat-gpt-driver chat-gpt-driver=intersyntactic-chat-gpt-driver.service
       driver-reads: chat-gpt-driver model-request model-request-piece
 
-  An entry of those kinds is theirs to `get` when it is on a chain an open
+  An entry of those kinds is theirs to `get` when it is on a chain a
   trajectory owns, and an `Allow` to their driver is on that trajectory,
-  until the trajectory is closed or its mission ended. Only `get`: the
+  until the trajectory is closed or its mission ended, or, if later, until
+  every take of an `Allow` to their driver there has an entry after it:
+  a take outlives close, and its driver may still need to read. Only `get`: the
   grant starts with the `Allow`, after the entries it covers, so a
   subscription that had already passed them could never send them, and a
   subscription for those kinds is refused `not-granted`. A line may not
@@ -466,8 +474,89 @@ with takes.
   driver alone, nor a kind that closes or assigns a trajectory, which is on
   no trajectory's chain, nor a driver no `driver:` line names.
 
+A driver's user reads by these two rules only from a process inside the
+unit its `driver:` line names. From anywhere else, an agent's program
+running as the same user say, they grant nothing.
+
 The table changes only when the service restarts, and a restart ends every
 subscription, so a user taken off a `driver:` line reads nothing more.
+
+### Takes
+
+A `take` is the first extension of an `Allow`, and after it the decision's
+chain belongs to the user that took it. Its body is exactly two lines,
+`user <uid>` and `nonce <32 hex>` (is_driver_version_check's `TakeBody`).
+The checks, in order:
+
+1. It names an `Allow` itself as previous: as a root it is `refused
+   kind-may-not-be-root`, and after anything else `refused
+   kind-may-not-follow`.
+2. The sender is a user of the `Allow`'s driver: `refused
+   not-a-user-of-the-driver` otherwise, which a deny, naming no driver,
+   always is.
+3. The `Allow` is still its chain's tip: `refused not-tip <tip>` otherwise.
+   So when two units of a driver race, the loser hears `not-tip` whatever
+   else is wrong with its take.
+4. Its body is a take body (`refused take-body`) naming the sender's own
+   uid (`refused take-user-not-sender`).
+5. The logbook's clock is not past `valid-until` (`refused expired`). This
+   comes before any hole, so only an `Allow` whose own bytes are lost
+   answers `hole`.
+6. The trajectory is open: `refused trajectory-closed <id>` or
+   `mission-ended <id>` otherwise.
+7. The sending process runs in the unit its user's `driver:` line names,
+   read from the kernel (its pidfd, then its cgroup, then the pidfd again).
+   Unreadable, elsewhere, or ended since it sent: `refused
+   not-in-the-driver-unit`.
+8. It is its user's live driver process. The logbook holds a pidfd for the
+   process each driver user last wrote from. While that process is alive,
+   or its life can't be read, any other process is `refused
+   taking-driver-process-alive`, which is worth retrying. Once it has ended,
+   the next process to write takes its place.
+9. It runs the version the latest `driver-version-expected` for the driver
+   names, read from its version slice: `refused wrong-version` otherwise,
+   and when no version is expected.
+
+After a take, only its user writes on the chain, from its live driver
+process: steps 7 and 8 again, so a second life of the unit can finish a
+dead life's take but never write over a live one's. A closed trajectory
+refuses no outcome of a take. Once no `driver:` line gives the user the
+driver any more, the user is `refused not-a-user-of-the-driver`, and the
+airlock's user may end the take instead. Anyone else is `refused
+not-owner`.
+
+`driver-version-expected` is two lines, `driver <name>` and
+`version <sha>-<digest>` (`DriverVersionExpectedBody`), from whoever the
+table lets send it: `refused driver-version-expected-body` otherwise. The
+latest one for a driver holds. A driver's first is a root, and no later
+one is: `refused kind-may-not-be-root` once the driver has one, and
+`refused hole` while a lost entry may be it. Every later one follows
+another `driver-version-expected` naming the same driver, and nothing else:
+`refused kind-may-not-follow` otherwise. So it is never on a trajectory's
+or a decision's chain, where a driver's user could write it, each driver's
+versions are one chain of their own, and a version can be expected again after
+another: the same two lines after a different previous are a new entry, so
+rolling back from B to A is not refused `duplicate`. Chain a driver's
+versions one after another, naming the latest as previous, and two
+deploys racing are told `not-tip`, as on any chain, or
+`kind-may-not-be-root` when both wrote the driver's first. This writes one that
+way, run as the user the table lets send the kind, who also needs a
+`reads:` line for it:
+
+    dart run is_logbook:append_driver_version_expected \
+      --read-socket=PATH --write-socket=PATH \
+      --driver=web --version=<40 hex>-<12 hex>
+
+It reads the driver's versions, writes after the newest (writing nothing
+when the newest is this version already) and prints `ok <entry>`. It
+exits 64 on a bad argument, 65 when the logbook refused it or could not
+be read, and 75 when no answer said whether it is in or other versions
+kept getting in first; running it again settles a 75.
+
+The pidfds live in memory, so after a restart a user's first take or write
+on a taken chain makes its process the live one. The kernel reader needs
+Linux 6.5 or later (`SO_PEERPIDFD`). Anywhere else nothing reads as in a
+unit, so every take is refused `not-in-the-driver-unit`.
 
 Who owns what is read back from the logbook on every start, so a restart
 refuses exactly what the service refused before it. Each attached chain is
@@ -667,3 +756,8 @@ The service also imports
 [`is_unix_socket_user_check`](https://pub.dev/packages/is_unix_socket_user_check),
 which reads who is on the other end of its sockets. It decides who may
 write and who may read, so its code is in the code hash too.
+
+`bin/append_driver_version_expected.dart` talks to the service through
+[`is_logbook_client`](https://pub.dev/packages/is_logbook_client), as any
+sender does. It is in `bin/`, so neither it nor the client is in the code
+hash: the service checks what it sends.

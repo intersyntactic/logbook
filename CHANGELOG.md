@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.12.0
+
+- **Takes.** A `take` is the first extension of an `Allow`, from a user of
+  its driver, and hands the decision's chain to that user. It is refused
+  `kind-may-not-be-root` or `kind-may-not-follow` anywhere else,
+  `not-a-user-of-the-driver`, `not-tip` (before anything about its body),
+  `take-body`, `take-user-not-sender`, `expired` (by the logbook's clock,
+  before any `hole`), `trajectory-closed` or `mission-ended`,
+  `not-in-the-driver-unit`, `taking-driver-process-alive` and
+  `wrong-version`.
+- **`bin/append_driver_version_expected.dart`** writes a driver's
+  expected version after its newest, so a rollback lands, and writes
+  nothing when the newest is that version already. It reads again on
+  `not-tip` or `kind-may-not-be-root`, and exits 75 when other versions
+  kept getting in first. is_logbook now depends
+  on is_logbook_client for it, outside the code hash.
+- **The unit check.** Takes, writes on a taken chain and a driver's users'
+  reads are accepted only from a process in the unit the user's `driver:`
+  line names, read from the kernel through `SO_PEERPIDFD`. The service
+  holds a pidfd for each driver user's live driver process, and no other
+  process of that user writes for it while that one is alive.
+- **Owner after a take.** Only the taking user's live driver process
+  extends a taken chain. Once the user leaves the driver, the airlock's
+  user may end the take instead.
+- **`not-yet`.** The airlock's first extension of an untaken `Allow` is
+  accepted only once the trajectory is closed, its mission ended, or the
+  logbook's clock is past `valid-until`.
+- **`driver-version-expected`** is read: a body that isn't one is refused
+  `driver-version-expected-body`, one that follows anything but another
+  `driver-version-expected` naming the same driver `kind-may-not-follow`,
+  so each driver's versions are a chain of their own, and the latest for a
+  driver is the version its takes must run. Only a driver's first is a
+  root: a later root is refused `kind-may-not-be-root`, and a first one
+  `hole` while a lost entry may be it. A hole after the latest readable
+  one may be a later one, so a take is refused `hole` until it heals.
+- **A hole after a trajectory's start ends its `driver-reads:` grant**
+  until it heals: the hole may be the trajectory's close, its mission's
+  end, or what followed a take.
+- **`driver-reads:` outlives close** while a take of an `Allow` to the
+  driver on that trajectory has nothing after it.
+- `take` and `driver-version-expected` are ownership kinds, and no
+  `extends:`, `once:` or `driver-reads:` line may name either.
+- `LogbookService.start` takes `readDriverProcess` (the kernel's reader by
+  default) and `now` (the system clock by default). A reading that finds
+  nothing is a `DriverProcessUnread` with a `DriverProcessUnreadReason`;
+  a running process whose cgroup can't be read is `cgroupUnreadable`, not
+  `notInAVersionSlice`.
+- **Breaking: a `driver:` line's unit is is_driver_version_check's
+  `UnitName`**: lower-case letters, digits and `-`, an optional
+  `@<instance>`, then `.service`. A table naming a unit outside it (upper
+  case, `_`, `:` or `.` in the name) is refused. A process's unit is read
+  only from a version slice directly under `system.slice` or
+  `intersyntactic.slice`.
+- Depends on is_logbook_format ^0.5.2 and is_driver_version_check ^0.5.0.
+- **The code hash covers `is_driver_version_check`'s `lib/`**, which now
+  decides, like `is_unix_socket_user_check`, who the service lets write.
+- `LogbookService.close()` ends every write connection it is still
+  reading, unanswered, so none is answered from a closed logbook.
+
 ## 0.11.0
 
 - **`driver: <driver> <user>=<unit> …`.** Names a driver's users and the
