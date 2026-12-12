@@ -12,7 +12,11 @@
   `unknown`, one whose bytes are lost `hole`, and one on another
   trajectory, a decision's or the service's chain, or none
   `reads-not-on-trajectory`.
-- Depends on is_logbook_format ^0.6.0 and is_logbook_client ^0.13.0.
+- An `Allow`'s head ends with an empty line, as is_logbook_format 0.6.0
+  writes it, so the airlock's own lines never read back as head lines.
+- Depends on is_logbook_format ^0.6.0, is_logbook_client ^0.13.0 and
+  is_driver_version_check ^0.6.0 (its `lib/` is unchanged, but it is in
+  the code hash).
 
 ## 0.12.0
 
