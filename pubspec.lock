@@ -173,18 +173,17 @@ packages:
     dependency: "direct main"
     description:
       name: is_logbook_client
-      sha256: "5be87b9335bb54635a1a970b986a81619611714e9842785d6693def9465a4b54"
+      sha256: a203f11561e585be217a0113be85f0f149d5f2792c57d8e81bce98d0f0a42536
       url: "https://pub.dev"
     source: hosted
-    version: "0.12.0"
+    version: "0.13.0"
   is_logbook_format:
     dependency: "direct main"
     description:
-      path: "."
-      ref: f3d8521a4c8516a74e6d35b45d933033084f6591
-      resolved-ref: f3d8521a4c8516a74e6d35b45d933033084f6591
-      url: "https://github.com/intersyntactic/logbook_format.git"
-    source: git
+      name: is_logbook_format
+      sha256: b1c1f3b4affea130e6f6bc32cbdda7369c448a240033178958a4e61d390d24c2
+      url: "https://pub.dev"
+    source: hosted
     version: "0.6.0"
   is_shapes:
     dependency: transitive
