@@ -181,8 +181,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "31af053b3d0f3a8d8a44ab6beecf0f2bccec9888"
-      resolved-ref: "31af053b3d0f3a8d8a44ab6beecf0f2bccec9888"
+      ref: f3d8521a4c8516a74e6d35b45d933033084f6591
+      resolved-ref: f3d8521a4c8516a74e6d35b45d933033084f6591
       url: "https://github.com/intersyntactic/logbook_format.git"
     source: git
     version: "0.6.0"

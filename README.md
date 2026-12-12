@@ -397,8 +397,10 @@ starts a fresh logbook: none of an older logbook's chains carry across.
   `attaching:` line (a table that lists it there is refused). Its first body
   line names the entry it decides on, usually a proposal; an `Allow` then
   has `driver <name>` and `valid-until <ms>` lines, then a `reads <id>` line
-  for each entry its driver may `get`, and a deny has none of them
-  (is_logbook_format's `DecisionBody`). It joins that entry's trajectory.
+  for each entry its driver may `get`, and a deny has none of them. Either
+  way the head ends with an empty line, and what follows is the airlock's
+  own (is_logbook_format's `DecisionBody`). It joins that entry's
+  trajectory.
 - An `Allow` lists only entries on chains its own trajectory owns:
   `refused unknown <id>` for one the logbook doesn't hold, `refused hole
   <id>` for one whose bytes are lost, and `refused reads-not-on-trajectory

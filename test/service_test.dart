@@ -2753,8 +2753,8 @@ void main() {
 
     String allow(String on) =>
         'airlock-decision-on-action\n-\n$on\ndriver web\n'
-        'valid-until 1764900000000\nallowed';
-    String deny(String on) => 'airlock-decision-on-action\n-\n$on\ndenied';
+        'valid-until 1764900000000\n\nallowed';
+    String deny(String on) => 'airlock-decision-on-action\n-\n$on\n\ndenied';
     String outcome(String after, String what) =>
         'outcome-of-proposed-action\n$after\n$what';
 
@@ -2946,6 +2946,10 @@ void main() {
         'airlock-decision-on-action\n-\n$unknown\ndriver web\nallowed',
         'airlock-decision-on-action\n-\n$unknown\ndriver w b\nvalid-until 1\n',
         'airlock-decision-on-action\n-\n$unknown\ndriver web\nvalid-until -1\n',
+        // A head with no empty line after it.
+        'airlock-decision-on-action\n-\n$unknown\ndriver web\n'
+            'valid-until 1\nallowed',
+        'airlock-decision-on-action\n-\n$unknown\ndenied',
       ]) {
         expect(
           await sendAs(airlock, bad),
@@ -3206,7 +3210,7 @@ void main() {
     String allow(String on, String driver, {List<String> reads = const []}) =>
         'airlock-decision-on-action\n-\n$on\ndriver $driver\n'
         'valid-until $validUntil\n'
-        '${[for (final read in reads) 'reads $read\n'].join()}allowed';
+        '${[for (final read in reads) 'reads $read\n'].join()}\nallowed';
 
     setUp(() async {
       user = loop;
@@ -3297,7 +3301,7 @@ void main() {
         final denied = ok(
           await sendAs(
             airlock,
-            'airlock-decision-on-action\n-\n$proposal\ndenied',
+            'airlock-decision-on-action\n-\n$proposal\n\ndenied',
           ),
         );
         expect(await getsAs(web, denied), isFalse);
@@ -3515,7 +3519,7 @@ void main() {
         final denied = ok(
           await sendAs(
             airlock,
-            'airlock-decision-on-action\n-\n$request\ndenied',
+            'airlock-decision-on-action\n-\n$request\n\ndenied',
           ),
         );
         expect(
@@ -3901,7 +3905,7 @@ void main() {
         final denied = ok(
           await sendAs(
             airlock,
-            'airlock-decision-on-action\n-\n$request\ndenied',
+            'airlock-decision-on-action\n-\n$request\n\ndenied',
           ),
         );
         ok(await sendAs(airlock, outcome(denied, 'nothing ran: denied')));

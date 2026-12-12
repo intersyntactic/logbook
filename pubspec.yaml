@@ -24,4 +24,4 @@ dependency_overrides:
   is_logbook_format:
     git:
       url: https://github.com/intersyntactic/logbook_format.git
-      ref: 31af053b3d0f3a8d8a44ab6beecf0f2bccec9888
+      ref: f3d8521a4c8516a74e6d35b45d933033084f6591
