@@ -13,8 +13,9 @@
   snapshot beside its package's source named itself after that source,
   whatever it was built from, and one given its define but away from the
   source didn't open. Now a run measures only when its script is Dart
-  source, decided by what the script holds (UTF-8, which a snapshot or
-  kernel file never is), not its name. So a snapshot named `.dart` takes
+  source, decided by what the script holds, not its name: UTF-8, which a
+  snapshot or kernel file never is, and not starting with a kernel list's
+  (`#@dill`) or bytecode file's (`3CBD`) magic, which are text. So a snapshot named `.dart` takes
   the define, and a source script with no extension, such as a shebang
   tool, still measures. Every build takes the define and without it
   doesn't open; a kernel build already did.

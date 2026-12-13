@@ -225,6 +225,26 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 2)));
 
+    test('a kernel list, without the define, does not open beside the '
+        'package source', () {
+      final beside = placedUnder(
+        'beside-kernel-list',
+        Directory.current.uri.toString(),
+      );
+      final dill = '${beside.path}/open_compiled.dill';
+      final c = Process.runSync('dart', [
+        '--snapshot-kind=kernel',
+        '--snapshot=$dill',
+        'test/open_compiled.dart',
+      ]);
+      expect(c.exitCode, 0, reason: '${c.stdout}${c.stderr}');
+      final list = File('${beside.path}/open_compiled.list')
+        ..writeAsStringSync('#@dill\n$dill\n');
+      final r = Process.runSync('dart', [list.path, dir.path]);
+      expect(r.exitCode, 0, reason: r.stderr as String);
+      expect((r.stdout as String).trim(), 'null');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
     test('from source with no .dart extension, measures', () {
       final beside = placedUnder(
         'beside-no-extension',

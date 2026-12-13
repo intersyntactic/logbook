@@ -143,8 +143,10 @@ by the program itself:
 A build (an exe, an AOT or jit snapshot, or a kernel file) gets the
 define's hash, or null without one. A run from source gets the measured
 hash, and a define that doesn't match it throws. Which one a run is comes
-from what its script holds, not its name: Dart source is UTF-8 and a
-snapshot or kernel file never is. `dart test` compiles tests to a kernel
+from what its script holds, not its name: Dart source is UTF-8 and starts
+with none of the magics the VM runs files by. A snapshot or kernel file is
+never UTF-8, and a kernel list (`#@dill`) or bytecode file (`3CBD`) starts
+with its magic. `dart test` compiles tests to a kernel
 file unless its compiler is `source`, so a package whose tests open a
 logbook, or call `codeHash`, sets `compilers: [source]` in its
 `dart_test.yaml`.

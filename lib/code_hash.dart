@@ -58,11 +58,13 @@ final class CodeFolder {
 const _aheadOfTime = bool.fromEnvironment('dart.vm.product');
 
 /// Whether this program runs from its source, the only run whose source on
-/// disk is the code running: its script is Dart source, which is UTF-8, and
-/// not a jit snapshot or kernel file, whose first bytes never are. Decided
-/// by what the script holds, not its name, so a snapshot named `.dart`
-/// takes the define and a source script with no extension still measures.
-/// `dart test` runs a kernel file unless its compiler is `source`.
+/// disk is the code running: its script is Dart source, which is UTF-8 and
+/// starts with no file magic the VM runs by. A jit snapshot or kernel file
+/// is never UTF-8, and a kernel list (`#@dill`) or bytecode file (`3CBD`)
+/// starts with its magic, which no Dart source can. Decided by what the
+/// script holds, not its name, so a snapshot named `.dart` takes the define
+/// and a source script with no extension still measures. `dart test` runs a
+/// kernel file unless its compiler is `source`.
 bool get _runFromSource {
   if (_aheadOfTime || !Platform.script.isScheme('file')) return false;
   final RandomAccessFile script;
@@ -73,6 +75,7 @@ bool get _runFromSource {
   }
   try {
     final head = script.readSync(4096);
+    if (_textMagics.any((m) => _startsWith(head, m))) return false;
     // Not the last chunk, so a character cut off at the end isn't refused.
     utf8.decoder
         .startChunkedConversion(
@@ -87,6 +90,18 @@ bool get _runFromSource {
   } finally {
     script.closeSync();
   }
+}
+
+/// The magics of the files the VM runs that are text: a kernel list and a
+/// bytecode file.
+final _textMagics = [ascii.encode('#@dill\n'), ascii.encode('3CBD')];
+
+bool _startsWith(List<int> bytes, List<int> prefix) {
+  if (bytes.length < prefix.length) return false;
+  for (var i = 0; i < prefix.length; i++) {
+    if (bytes[i] != prefix[i]) return false;
+  }
+  return true;
 }
 
 /// The code hash of [folders] that a program names itself by. [built] is
