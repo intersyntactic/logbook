@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0
+
+Breaking.
+
+- `UserName`: an OS user's name as a refusal line carries it, one word.
+  `UserName.parse` returns null for anything else. `RefusedNoUser`,
+  `RefusedNotOneUser` and `RefusedInUse` take one in a public `const`
+  constructor, and their `name` is a `UserName`. Their `named` factories
+  are gone: `RefusedNoUser.named(s)!` becomes
+  `RefusedNoUser(UserName.parse(s)!)`, or takes a `UserName` that was
+  parsed once where the name was read.
+
 ## 0.6.0
 
 Breaking.

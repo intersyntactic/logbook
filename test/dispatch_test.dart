@@ -145,7 +145,6 @@ void main() {
         'reads ${request.hex} \n',
         'reads  ${request.hex}\n',
         'reads ${request.hex}\nreads ${request.hex}\n',
-        'reads é\n',
         'human line\n',
         'reads ${request.hex}\nhuman line\n',
         'driver web-request\n',
@@ -240,10 +239,18 @@ void main() {
         'driver web-request\nvalid-until 01\n',
         'driver web-request\nvalid-until -5\n',
         'driver a b\nvalid-until 5\n',
-        'driver wéb\nvalid-until 5\n',
         'valid-until 5\ndriver web-request\n',
         't@1 -> deny\n',
         'reads ${request.hex}\n',
+      ]) {
+        expect(withHead(head), isNull, reason: head);
+      }
+    });
+
+    test('a non-ASCII head line is refused', () {
+      for (final head in [
+        'driver wéb\nvalid-until 5\n',
+        'driver web-request\nvalid-until 5\nreads é\n',
       ]) {
         expect(withHead(head), isNull, reason: head);
       }

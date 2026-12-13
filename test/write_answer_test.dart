@@ -59,9 +59,9 @@ void main() {
     'refused mission-ended $a': RefusedMissionEnded(idA),
     'refused trajectory-closed $b': RefusedTrajectoryClosed(idB),
     'refused users-assigned-again $a': RefusedUsersAssignedAgain(idA),
-    'refused no-user loop_1': RefusedNoUser.named('loop_1')!,
-    'refused not-one-user suit.2': RefusedNotOneUser.named('suit.2')!,
-    'refused in-use suit-3': RefusedInUse.named('suit-3')!,
+    'refused no-user loop_1': RefusedNoUser(UserName.parse('loop_1')!),
+    'refused not-one-user suit.2': RefusedNotOneUser(UserName.parse('suit.2')!),
+    'refused in-use suit-3': RefusedInUse(UserName.parse('suit-3')!),
     'refused expired': const RefusedWithoutDetail(RefusalWithoutDetail.expired),
     'refused not-yet': const RefusedWithoutDetail(RefusalWithoutDetail.notYet),
     'refused not-in-the-driver-unit': const RefusedWithoutDetail(
@@ -236,11 +236,14 @@ void main() {
     test('a refusal that carries a value refuses one it cannot hold', () {
       expect(RefusedKindForUser.forUid(turn, -1), isNull);
       expect(RefusedKindForUser.forUid(turn, 0x100000000), isNull);
-      for (final bad in ['', 'a b', 'a\nb', ' ']) {
-        expect(RefusedNoUser.named(bad), isNull, reason: bad);
-        expect(RefusedNotOneUser.named(bad), isNull, reason: bad);
-        expect(RefusedInUse.named(bad), isNull, reason: bad);
+    });
+
+    test('a user name is one word', () {
+      for (final bad in ['', 'a b', 'a\nb', ' ', 'a\t', 'a\r']) {
+        expect(UserName.parse(bad), isNull, reason: bad);
       }
+      expect(UserName.parse('loop-1'), UserName.parse('loop-1'));
+      expect(UserName.parse('loop-1')!.wire, 'loop-1');
     });
 
     // A new case breaks every switch that names each case, as

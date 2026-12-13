@@ -142,12 +142,20 @@ sealed class WriteRefusal extends WriteAnswer {
         RefusedUsersAssignedAgain.new,
       ),
       RefusedDecidedAgain._word => _withId(rest, RefusedDecidedAgain.new),
-      RefusedNoUser._word => RefusedNoUser.named(rest),
-      RefusedNotOneUser._word => RefusedNotOneUser.named(rest),
-      RefusedInUse._word => RefusedInUse.named(rest),
+      RefusedNoUser._word => _withName(rest, RefusedNoUser.new),
+      RefusedNotOneUser._word => _withName(rest, RefusedNotOneUser.new),
+      RefusedInUse._word => _withName(rest, RefusedInUse.new),
       _ => null,
     };
   }
+
+  static WriteRefusal? _withName(
+    String name,
+    WriteRefusal Function(UserName) refusal,
+  ) => switch (UserName.parse(name)) {
+    final user? => refusal(user),
+    null => null,
+  };
 
   static WriteRefusal? _withId(
     String hex,
@@ -476,17 +484,37 @@ final class RefusedDecidedAgain extends WriteRefusal {
   String get why => '$_word ${proposal.hex}';
 }
 
+/// The name of an OS user as a refusal line carries it: one word, not
+/// empty, with no space or line break, so it is always the last word of
+/// the line.
+final class UserName {
+  const UserName._(this.wire);
+
+  /// [s] as a user name; null unless it is one word.
+  static UserName? parse(String s) => _word.hasMatch(s) ? UserName._(s) : null;
+
+  static final _word = RegExp(r'^\S+$');
+
+  /// The name as the line writes it.
+  final String wire;
+
+  @override
+  bool operator ==(Object other) => other is UserName && other.wire == wire;
+
+  @override
+  int get hashCode => wire.hashCode;
+
+  @override
+  String toString() => wire;
+}
+
 /// `refused no-user <name>`: no user is called [name].
 final class RefusedNoUser extends WriteRefusal {
-  const RefusedNoUser._(this.name);
-
-  /// Null unless [name] is one word: not empty, no space or line break.
-  static RefusedNoUser? named(String name) =>
-      _isWord(name) ? RefusedNoUser._(name) : null;
+  const RefusedNoUser(this.name);
 
   static const _word = 'no-user';
 
-  final String name;
+  final UserName name;
 
   @override
   String get why => '$_word $name';
@@ -495,15 +523,11 @@ final class RefusedNoUser extends WriteRefusal {
 /// `refused not-one-user <name>`: the sender table has a `one-user:` line,
 /// and [name] is not that user.
 final class RefusedNotOneUser extends WriteRefusal {
-  const RefusedNotOneUser._(this.name);
-
-  /// Null unless [name] is one word: not empty, no space or line break.
-  static RefusedNotOneUser? named(String name) =>
-      _isWord(name) ? RefusedNotOneUser._(name) : null;
+  const RefusedNotOneUser(this.name);
 
   static const _word = 'not-one-user';
 
-  final String name;
+  final UserName name;
 
   @override
   String get why => '$_word $name';
@@ -512,15 +536,11 @@ final class RefusedNotOneUser extends WriteRefusal {
 /// `refused in-use <name>`: an open trajectory already has [name] as one of
 /// its users, or the assignment names [name] as both.
 final class RefusedInUse extends WriteRefusal {
-  const RefusedInUse._(this.name);
-
-  /// Null unless [name] is one word: not empty, no space or line break.
-  static RefusedInUse? named(String name) =>
-      _isWord(name) ? RefusedInUse._(name) : null;
+  const RefusedInUse(this.name);
 
   static const _word = 'in-use';
 
-  final String name;
+  final UserName name;
 
   @override
   String get why => '$_word $name';
@@ -529,8 +549,6 @@ final class RefusedInUse extends WriteRefusal {
 final _lineBreak = RegExp(r'[\r\n]');
 
 String _oneLine(String text) => text.replaceAll(_lineBreak, ' ');
-
-bool _isWord(String s) => RegExp(r'^\S+$').hasMatch(s);
 
 const _maxUid = 0xFFFFFFFF;
 
