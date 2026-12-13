@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1
+
+- `Kind.usersAssignedUids`, `Kind.readAccepted` and `Kind.readRefused`:
+  the kinds the logbook service writes itself, beside `Kind.started`.
+- `Kind.writtenOnlyByService`: true for those four, which no sender table
+  may give to a sender. `Kind.parse` is unchanged and still takes all of
+  them but `started`.
+
 ## 0.8.0
 
 Breaking.

@@ -9,6 +9,28 @@ final class Kind {
   /// The kind of the entry the service adds on every start.
   static final started = Kind._('started');
 
+  /// The root the service writes right after accepting a
+  /// [usersAssignedToTrajectory], recording its two users' uids.
+  static final usersAssignedUids = Kind._('users-assigned-uids');
+
+  /// The service's record of a read it served.
+  static final readAccepted = Kind._('read-accepted');
+
+  /// The service's record of a read it refused.
+  static final readRefused = Kind._('read-refused');
+
+  static final _writtenOnlyByService = {
+    started,
+    usersAssignedUids,
+    readAccepted,
+    readRefused,
+  };
+
+  /// Whether the service writes every entry of this kind itself, on a chain
+  /// no sender may extend, so no sender table may give it to a sender.
+  /// [parse] still takes all of them but [started].
+  bool get writtenOnlyByService => _writtenOnlyByService.contains(this);
+
   /// The kind that roots a trajectory's chain and names the one user who
   /// may extend it.
   static final usersAssignedToTrajectory = Kind._(

@@ -33,6 +33,29 @@ void main() {
         'users-assigned-to-trajectory',
       );
       expect('${Kind.trajectoryClosed}', 'trajectory-closed');
+      expect('${Kind.usersAssignedUids}', 'users-assigned-uids');
+      expect('${Kind.readAccepted}', 'read-accepted');
+      expect('${Kind.readRefused}', 'read-refused');
+    });
+
+    test('knows the kinds only the service writes', () {
+      for (final kind in [
+        Kind.started,
+        Kind.usersAssignedUids,
+        Kind.readAccepted,
+        Kind.readRefused,
+        Kind.read('read-refused')!,
+      ]) {
+        expect(kind.writtenOnlyByService, isTrue, reason: '$kind');
+      }
+      for (final kind in [
+        Kind.usersAssignedToTrajectory,
+        Kind.take,
+        Kind.outcomeOfProposedAction,
+        Kind.parse('turn')!,
+      ]) {
+        expect(kind.writtenOnlyByService, isFalse, reason: '$kind');
+      }
     });
   });
 
