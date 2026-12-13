@@ -1,12 +1,18 @@
 # Changelog
 
-## 0.8.1
+## 0.9.0
+
+Breaking.
 
 - `Kind.usersAssignedUids`, `Kind.readAccepted` and `Kind.readRefused`:
   the kinds the logbook service writes itself, beside `Kind.started`.
-- `Kind.writtenOnlyByService`: true for those four, which no sender table
-  may give to a sender. `Kind.parse` is unchanged and still takes all of
-  them but `started`.
+- `Kind.writtenOnlyByService`: true for those four.
+- `Kind.parse` refuses all four, not only `started`, so a sender table
+  cannot name one. `Kind.parse('read-accepted')!` and the like now throw;
+  use the statics. `Kind.read` takes all four and returns the static
+  itself.
+- `TakeBody` and `TakeNonce`, the body of a `take` entry, moved here from
+  is_driver_version_check unchanged. Import them from this package.
 
 ## 0.8.0
 

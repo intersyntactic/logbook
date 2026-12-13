@@ -13,14 +13,29 @@ void main() {
       expect(Kind.parse('mission-ended'), Kind.missionEnded);
     });
 
-    test('parse refuses started, -, an empty name and other characters', () {
-      for (final bad in ['started', '-', '', 'tu/rn', 'tu rn', 'tü']) {
+    test('parse refuses the service kinds, -, an empty name and other '
+        'characters', () {
+      for (final bad in [
+        'started',
+        'users-assigned-uids',
+        'read-accepted',
+        'read-refused',
+        '-',
+        '',
+        'tu/rn',
+        'tu rn',
+        'tü',
+      ]) {
         expect(Kind.parse(bad), isNull, reason: bad);
       }
     });
 
-    test('read takes started as well, and nothing else parse refuses', () {
-      expect(Kind.read('started'), Kind.started);
+    test('read takes the service kinds as their own statics as well, and '
+        'nothing else parse refuses', () {
+      expect(Kind.read('started'), same(Kind.started));
+      expect(Kind.read('users-assigned-uids'), same(Kind.usersAssignedUids));
+      expect(Kind.read('read-accepted'), same(Kind.readAccepted));
+      expect(Kind.read('read-refused'), same(Kind.readRefused));
       expect(Kind.read('turn'), Kind.parse('turn'));
       for (final bad in ['-', '', 'tu/rn']) {
         expect(Kind.read(bad), isNull, reason: bad);

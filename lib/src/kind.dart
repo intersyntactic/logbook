@@ -1,6 +1,7 @@
 /// The kind of an entry, the first line of its bytes: a name of letters,
 /// digits, `.`, `_` and `-`. Never `-`, which reads as "no previous entry".
-/// A sender never writes [started], which only the service writes.
+/// A sender never writes a kind [writtenOnlyByService], and [parse] never
+/// returns one.
 final class Kind {
   Kind._(this.name);
 
@@ -20,16 +21,14 @@ final class Kind {
   static final readRefused = Kind._('read-refused');
 
   static final _writtenOnlyByService = {
-    started,
-    usersAssignedUids,
-    readAccepted,
-    readRefused,
+    for (final kind in [started, usersAssignedUids, readAccepted, readRefused])
+      kind.name: kind,
   };
 
   /// Whether the service writes every entry of this kind itself, on a chain
-  /// no sender may extend, so no sender table may give it to a sender.
-  /// [parse] still takes all of them but [started].
-  bool get writtenOnlyByService => _writtenOnlyByService.contains(this);
+  /// no sender may extend. [parse] refuses these, so no sender table can
+  /// name one.
+  bool get writtenOnlyByService => _writtenOnlyByService.containsKey(name);
 
   /// The kind that roots a trajectory's chain and names the one user who
   /// may extend it.
@@ -69,14 +68,17 @@ final class Kind {
 
   static final _name = RegExp(r'^[A-Za-z0-9._-]+$');
 
-  /// [s] as a kind a sender may write; null unless it is one. Never
-  /// [started].
+  /// [s] as a kind a sender may write; null unless it is one. Never a kind
+  /// [writtenOnlyByService].
   static Kind? parse(String s) =>
-      s != '-' && s != started.name && _name.hasMatch(s) ? Kind._(s) : null;
+      s != '-' && !_writtenOnlyByService.containsKey(s) && _name.hasMatch(s)
+      ? Kind._(s)
+      : null;
 
   /// [s] as the kind of an entry the logbook holds: any kind [parse] takes,
-  /// and [started]. Null unless it is one.
-  static Kind? read(String s) => s == started.name ? started : parse(s);
+  /// and the kinds [writtenOnlyByService] as their own static. Null unless
+  /// it is one.
+  static Kind? read(String s) => _writtenOnlyByService[s] ?? parse(s);
 
   @override
   bool operator ==(Object other) => other is Kind && other.name == name;
