@@ -14,6 +14,8 @@
   `reads-not-on-trajectory`.
 - An `Allow`'s head ends with an empty line, as is_logbook_format 0.6.0
   writes it, so the airlock's own lines never read back as head lines.
+  An older logbook's decisions have no such line and don't read back as
+  decisions, so 0.13.0 starts a fresh logbook.
 - Depends on is_logbook_format ^0.6.0, is_logbook_client ^0.13.0 and
   is_driver_version_check ^0.6.0. Its take and expected-version body
   parsers now share one two-line reader, and accept and refuse the same

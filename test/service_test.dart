@@ -3443,6 +3443,48 @@ void main() {
         ok(await sendAs(airlock, allow(later, 'web', reads: [request])));
       });
 
+      test("an Allow lists no entry of the service's chain or of a chain no "
+          'trajectory owns', () async {
+        expect(object(1), startsWith('started\n'));
+        final started = ObjectId.of(bytesOf(object(1))).hex;
+        final serving = ok(
+          await sendAs(web, 'driver-process-serving\n-\ndriver web\nrun 1'),
+        );
+        for (final read in [started, serving]) {
+          expect(
+            await sendAs(airlock, allow(proposal, 'web', reads: [read])),
+            'refused reads-not-on-trajectory $read',
+          );
+        }
+      });
+
+      test('an Allow lists no entry of a chain whose owner is lost', () async {
+        await startWith('${table}5010 model-request\n');
+        final elsewhere = ok(
+          await sendAs(
+            loop,
+            'users-assigned-to-trajectory\n-\n'
+            '{"trajectory":"${'e' * 64}","mission":"$mission",'
+            '"loopUser":"5010","suit":"5020"}',
+          ),
+        );
+        final theirs = ok(
+          await sendAs(5010, 'model-request\n$elsewhere\nnot yours'),
+        );
+        final later = ok(
+          await sendAs(loop, 'proposed\n$request\ncall a model again'),
+        );
+        File(
+          '${dir.path}/objects/${elsewhere.substring(0, 2)}/'
+          '${elsewhere.substring(2)}',
+        ).deleteSync();
+        await restart();
+        expect(
+          await sendAs(airlock, allow(later, 'web', reads: [theirs])),
+          'refused hole $elsewhere',
+        );
+      });
+
       test('a restart reads the grants back', () async {
         final toWeb = ok(
           await sendAs(airlock, allow(proposal, 'web', reads: [request])),
