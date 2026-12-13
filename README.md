@@ -396,8 +396,16 @@ starts a fresh logbook: none of an older logbook's chains carry across.
 - `airlock-decision-on-action` is a root that attaches by itself, with no
   `attaching:` line (a table that lists it there is refused). Its first body
   line names the entry it decides on, usually a proposal; an `Allow` then
-  has `driver <name>` and `valid-until <ms>` lines, and a deny has neither
-  (is_logbook_format's `DecisionBody`). It joins that entry's trajectory.
+  has `driver <name>` and `valid-until <ms>` lines, then a `reads <id>` line
+  for each entry its driver may `get`, and a deny has none of them. Either
+  way the head ends with an empty line, and what follows is the airlock's
+  own (is_logbook_format's `DecisionBody`). It joins that entry's
+  trajectory.
+- An `Allow` lists only entries on chains its own trajectory owns:
+  `refused unknown <id>` for one the logbook doesn't hold, `refused hole
+  <id>` for one whose bytes are lost, and `refused reads-not-on-trajectory
+  <id>` for one on another trajectory, on a decision's or the service's
+  chain, or on none.
 - One decision per entry: a second is `refused decided-again <entry>`, and
   so is a decision on an entry of a decision chain, or one that names a
   decision chain as previous (both answer with that chain's proposal). A
@@ -462,10 +470,12 @@ against the unit (see Takes).
       driver: chat-gpt-driver chat-gpt-driver=intersyntactic-chat-gpt-driver.service
       driver-reads: chat-gpt-driver model-request model-request-piece
 
-  An entry of those kinds is theirs to `get` when it is on a chain a
-  trajectory owns, and an `Allow` to their driver is on that trajectory,
-  until the trajectory is closed or its mission ended, or, if later, until
-  every take of an `Allow` to their driver there has an entry after it:
+  An entry of those kinds is theirs to `get` when an `Allow` to their
+  driver lists it in a `reads` line, and nothing else on the trajectory
+  is: not a request allowed to another driver, nor one never allowed. The
+  grant lasts until the trajectory is closed or its mission ended, or, if
+  later, until every take of an `Allow` to their driver there has an entry
+  after it:
   a take outlives close, and its driver may still need to read. Only `get`: the
   grant starts with the `Allow`, after the entries it covers, so a
   subscription that had already passed them could never send them, and a

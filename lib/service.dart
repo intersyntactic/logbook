@@ -173,8 +173,8 @@ enum OwnershipKind {
 /// decision chains: each `Allow` whose head names it, and what extends it.
 ///
 /// A line `driver-reads: <driver> <kinds>` lets that driver's users `get`
-/// entries of those kinds on a trajectory an `Allow` to the driver is on,
-/// until the trajectory is closed or its mission ended.
+/// entries of those kinds that an `Allow` to the driver lists in its `reads`
+/// lines, until the trajectory is closed or its mission ended.
 final class SenderTable {
   SenderTable._(
     this.bytes,
@@ -693,8 +693,9 @@ final class LogbookService {
   /// Each decided entry's decision.
   final _decisionOn = <ObjectId, ObjectId>{};
 
-  /// The drivers an `Allow` on each trajectory is addressed to.
-  final _allowedDrivers = <_TrajectoryId, Set<DriverName>>{};
+  /// For each entry an `Allow` lists in its `reads` lines, the drivers those
+  /// `Allow`s are addressed to: the only entries `driver-reads:` reaches.
+  final _driversReading = <ObjectId, Set<DriverName>>{};
 
   /// Every kind the logbook holds an entry of, for `once:`.
   final _kindsHeld = <Kind>{};
@@ -885,7 +886,7 @@ final class LogbookService {
     _closedTrajectories.clear();
     _attaching = {};
     _decisionOn.clear();
-    _allowedDrivers.clear();
+    _driversReading.clear();
     _kindsHeld.clear();
     _expectedVersion.clear();
     _versionDriverOf.clear();
@@ -1132,11 +1133,10 @@ final class LogbookService {
         };
         _ownerOf[entry] = _DecisionChain(proposal, trajectoryOwner, allow);
         _decisionOn.putIfAbsent(proposal, () => entry);
-        if ((trajectoryOwner, allow) case (
-          _OwnedByTrajectory(:final trajectory),
-          AllowHead(:final driver),
-        )) {
-          (_allowedDrivers[trajectory.id] ??= {}).add(driver);
+        if (allow case AllowHead(:final driver, :final reads)) {
+          for (final read in reads) {
+            (_driversReading[read] ??= {}).add(driver);
+          }
         }
       }
     } else if (OwnershipKind.of(kind) ==
@@ -1450,7 +1450,7 @@ final class LogbookService {
       if (_position[hole]! > at) return RefusedHole(hole);
     }
     // A deny dispatches nothing, so it needs no trajectory, open or not.
-    if (decision.head case AllowHead()) {
+    if (decision.head case AllowHead(:final reads)) {
       if (owner case _OwnedByTrajectory(:final trajectory)) {
         if (_endedMissions.contains(trajectory.mission)) {
           return RefusedMissionEnded(trajectory.mission.asObjectId);
@@ -1458,11 +1458,35 @@ final class LogbookService {
         if (_closedTrajectories.contains(trajectory.id)) {
           return RefusedTrajectoryClosed(trajectory.id.asObjectId);
         }
+        for (final read in reads) {
+          if (_refuseRead(read, trajectory) case final refusal?) {
+            return refusal;
+          }
+        }
       } else {
         return const RefusedWithoutDetail(.parentUnowned);
       }
     }
     return null;
+  }
+
+  /// Why an `Allow` on [trajectory] may not list [read] in its `reads`
+  /// lines; null when it may. It must be an entry on a chain [trajectory]
+  /// owns, so an `Allow` never lets its driver read another trajectory's
+  /// entries, a decision's chain, or the service's.
+  WriteRefusal? _refuseRead(ObjectId read, _Trajectory trajectory) {
+    if (_holes.contains(read)) return RefusedHole(read);
+    if (!_entries.containsKey(read)) return RefusedUnknown(read);
+    return switch (_ownerAt(_chainOf[read])) {
+      _OwnedByTrajectory(trajectory: final owner)
+          when owner.id == trajectory.id =>
+        null,
+      _OwnerUnread(:final hole) => RefusedHole(hole),
+      _OwnedByTrajectory() ||
+      _DecisionChain() ||
+      _ServiceChain() ||
+      _NoTrajectory() => RefusedReadsNotOnTrajectory(read),
+    };
   }
 
   /// Why [header], sent by [user], breaks a trajectory's ownership; null when it
@@ -1866,9 +1890,9 @@ final class _Readers implements ReadableLogbook {
 /// or it is on a decision chain whose `Allow` names [_driver]. An entry
 /// with no kind (no header, or lost bytes) is visible only to a reader
 /// granted every kind. `get` alone also reaches the kinds a `driver-reads:`
-/// line gives [_driver], on an open trajectory an `Allow` to it is on: that
-/// grant starts after the entries it covers, so a subscription, which has
-/// passed them, never sends them.
+/// line gives [_driver], for an entry an `Allow` to it lists in its `reads`
+/// lines, on an open trajectory: that grant starts after the entries it
+/// covers, so a subscription, which has passed them, never sends them.
 final class _ReaderView implements LogAsReaderSeesIt {
   _ReaderView(this._service, this._grant, this._driver);
 
@@ -1903,11 +1927,11 @@ final class _ReaderView implements LogAsReaderSeesIt {
       };
 
   /// Whether `get` reaches [entry] by [_driver]'s `driver-reads:` line: its
-  /// kind is on the line, and it is on a chain an open trajectory owns
-  /// (never a decision chain) that an `Allow` to [_driver] is on. A hole
-  /// after the trajectory's start may be what ended the grant (its close,
-  /// its mission's end, or what followed a take), so none is given while
-  /// one is there.
+  /// kind is on the line, an `Allow` to [_driver] lists it in its `reads`
+  /// lines, and it is on a chain an open trajectory owns (never a decision
+  /// chain). A hole after the trajectory's start may be what ended the
+  /// grant (its close, its mission's end, or what followed a take), so none
+  /// is given while one is there.
   bool _readByDriver(ObjectId entry) {
     final driver = _driver;
     final at = _service._at[entry];
@@ -1916,10 +1940,12 @@ final class _ReaderView implements LogAsReaderSeesIt {
     if (kinds == null || !kinds.contains(_service._order[at].header.kind)) {
       return false;
     }
+    if (!(_service._driversReading[entry]?.contains(driver) ?? false)) {
+      return false;
+    }
     return switch (_service._ownerAt(_service._chainOf[entry])) {
       _OwnedByTrajectory(:final trajectory) =>
-        (_service._allowedDrivers[trajectory.id]?.contains(driver) ?? false) &&
-            _service._firstHoleAfter(trajectory.assignment) == null &&
+        _service._firstHoleAfter(trajectory.assignment) == null &&
             (_service._open(trajectory) ||
                 _service._hasOpenTake(trajectory, driver)),
       // A decision chain is read by the driver its Allow names, alone.

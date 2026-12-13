@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.13.0
+
+- **Breaking: `driver-reads:` reaches only what an `Allow` lists.** An
+  `Allow` names each entry its driver may `get` in a `reads <id>` line,
+  and a `driver-reads:` kind is reached only through those. An `Allow` that
+  lists nothing grants nothing, so requests allowed to another driver, and
+  requests never allowed, stay out of reach. Until now every entry of
+  those kinds on a trajectory with any `Allow` to the driver was reached.
+- An `Allow` listing an entry the logbook doesn't hold is refused
+  `unknown`, one whose bytes are lost `hole`, and one on another
+  trajectory, a decision's or the service's chain, or none
+  `reads-not-on-trajectory`.
+- An `Allow`'s head ends with an empty line, as is_logbook_format 0.6.0
+  writes it, so the airlock's own lines never read back as head lines.
+  An older logbook's decisions have no such line and don't read back as
+  decisions, so 0.13.0 starts a fresh logbook.
+- Depends on is_logbook_format ^0.6.0, is_logbook_client ^0.13.0 and
+  is_driver_version_check ^0.6.0. Its take and expected-version body
+  parsers now share one two-line reader, and accept and refuse the same
+  bodies as before. Its `lib/` is in the code hash.
+
 ## 0.12.0
 
 - **Takes.** A `take` is the first extension of an `Allow`, from a user of
