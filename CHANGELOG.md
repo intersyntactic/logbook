@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.1
+
+- Depends on is_content_id ^0.2.1, which adds `BuildId`; this package uses
+  none of it. The code is 0.12.0's, but its code hash changes, since the
+  dependency's `lib/` is in it.
+
 ## 0.12.0
 
 - **Takes.** A `take` is the first extension of an `Allow`, from a user of
