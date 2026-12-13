@@ -124,15 +124,17 @@ void main() {
     late String define;
 
     /// test/open_compiled.dart compiled by `dart compile <format>` with
-    /// [args] into [into], or [build], run on [dir]. A jit snapshot's
-    /// training run, from source, opens a logbook of its own.
+    /// [args] into [into], or [build], as [file] or `<name>.<format>`, run
+    /// on [dir]. A jit snapshot's training run, from source, opens a logbook
+    /// of its own beside the build.
     String runBuilt(
       String format,
       List<String> args,
       String name, {
       Directory? into,
+      String? file,
     }) {
-      final out = '${(into ?? build).path}/$name.$format';
+      final out = '${(into ?? build).path}/${file ?? '$name.$format'}';
       final c = Process.runSync('dart', [
         'compile',
         format,
@@ -141,7 +143,7 @@ void main() {
         out,
         'test/open_compiled.dart',
         if (format == 'jit-snapshot')
-          (Directory('${build.path}/training-$name')..createSync()).path,
+          (Directory('$out.training')..createSync()).path,
       ]);
       expect(c.exitCode, 0, reason: '${c.stdout}${c.stderr}');
       final r = format == 'exe'
@@ -210,6 +212,30 @@ void main() {
         }, timeout: const Timeout(Duration(minutes: 2)));
       });
     }
+
+    test('a jit snapshot named .dart, without the define, does not open '
+        'beside the package source', () {
+      final beside = placedUnder(
+        'beside-named-dart',
+        Directory.current.uri.toString(),
+      );
+      expect(
+        runBuilt('jit-snapshot', [], 'snap', into: beside, file: 'snap.dart'),
+        'null',
+      );
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('from source with no .dart extension, measures', () {
+      final beside = placedUnder(
+        'beside-no-extension',
+        Directory.current.uri.toString(),
+      );
+      final script = File('test/open_compiled.dart')
+          .copySync('${beside.path}/open_compiled');
+      final r = Process.runSync('dart', [script.path, dir.path]);
+      expect(r.exitCode, 0, reason: r.stderr as String);
+      expect((r.stdout as String).trim(), Logbook.ownHash()!.hex);
+    }, timeout: const Timeout(Duration(minutes: 1)));
 
     test('from source, refuses a define that is not this code', () {
       final other = ObjectId.of(bytesOf('other code')).hex;

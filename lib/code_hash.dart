@@ -2,13 +2,14 @@
 /// folders of some packages, each path listed under a prefix, so `shasum`
 /// can check it without running the program (the README's "Checking it").
 ///
-/// [codeHash] decides where the hash comes from. Run from `.dart` source, it
-/// is measured, and a define given as well must match it. In any build, an
+/// [codeHash] decides where the hash comes from. Run from source, it is
+/// measured, and a define given as well must match it. In any build, an
 /// exe, a jit snapshot or a kernel file, it is only the define: a build
 /// resolves packages through whatever `.dart_tool/package_config.json` sits
 /// above it now, not the source it was compiled from, so it never measures.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -56,12 +57,37 @@ final class CodeFolder {
 /// True in an ahead-of-time build, such as `dart compile exe`.
 const _aheadOfTime = bool.fromEnvironment('dart.vm.product');
 
-/// Whether this program runs from its `.dart` source, the only run whose
-/// source on disk is the code running. A jit snapshot or kernel file runs
-/// a `.jit` or `.dill` script; `dart test` runs one too unless its
-/// compiler is `source`.
-bool get _runFromSource =>
-    !_aheadOfTime && Platform.script.path.endsWith('.dart');
+/// Whether this program runs from its source, the only run whose source on
+/// disk is the code running: its script is Dart source, which is UTF-8, and
+/// not a jit snapshot or kernel file, whose first bytes never are. Decided
+/// by what the script holds, not its name, so a snapshot named `.dart`
+/// takes the define and a source script with no extension still measures.
+/// `dart test` runs a kernel file unless its compiler is `source`.
+bool get _runFromSource {
+  if (_aheadOfTime || !Platform.script.isScheme('file')) return false;
+  final RandomAccessFile script;
+  try {
+    script = File.fromUri(Platform.script).openSync();
+  } on FileSystemException {
+    return false;
+  }
+  try {
+    final head = script.readSync(4096);
+    // Not the last chunk, so a character cut off at the end isn't refused.
+    utf8.decoder
+        .startChunkedConversion(
+          StringConversionSink.fromStringSink(StringBuffer()),
+        )
+        .addSlice(head, 0, head.length, false);
+    return true;
+  } on FormatException {
+    return false;
+  } on FileSystemException {
+    return false;
+  } finally {
+    script.closeSync();
+  }
+}
 
 /// The code hash of [folders] that a program names itself by. [built] is
 /// the value of the define named [define], read by the caller as
@@ -69,8 +95,8 @@ bool get _runFromSource =>
 /// compiled can read its defines.
 ///
 /// In a build (an exe, a jit snapshot or a kernel file): the define's hash,
-/// or null without one. Run from `.dart` source: the [measuredCodeHash], or
-/// null when it cannot be measured.
+/// or null without one. Run from source: the [measuredCodeHash], or null
+/// when it cannot be measured.
 /// Throws a [StateError] when the define is not a code hash, or, run from
 /// source, is not the measured one.
 FileSetId? codeHash({
