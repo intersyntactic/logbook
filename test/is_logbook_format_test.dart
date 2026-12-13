@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
@@ -81,8 +82,11 @@ void main() {
     });
 
     test('every static in kind.dart reads back as itself, with its own '
-        'writer', () {
-      final source = File('lib/src/kind.dart').readAsStringSync();
+        'writer', () async {
+      final kindFile = await Isolate.resolvePackageUri(
+        Uri.parse('package:is_logbook_format/src/kind.dart'),
+      );
+      final source = File.fromUri(kindFile!).readAsStringSync();
       final statics = RegExp(
         r"static final \w+ = (Kind|SenderWritableKind)\._\(\s*'([^']+)'",
       ).allMatches(source).toList();

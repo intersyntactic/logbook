@@ -11,8 +11,9 @@ Breaking.
   `SenderWritableKind` cannot be handed a service kind.
 - `Kind.parse` refuses all four service kinds, not only `started`.
   `Kind.parse('read-accepted')!` and the like now throw; use the statics.
-- `Kind.read` and `Kind.parse` return the static itself for every named
-  kind, so `identical` holds as well as `==`.
+- `Kind.read` returns the static itself for every named kind, and
+  `Kind.parse` for every named kind a sender may write, so `identical`
+  holds as well as `==`.
 - `Kind.writtenOnlyByService`: true exactly when a kind is not a
   `SenderWritableKind`.
 - `TakeBody` and `TakeNonce`, the body of a `take` entry, moved here from
