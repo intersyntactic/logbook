@@ -173,8 +173,8 @@ enum OwnershipKind {
 /// decision chains: each `Allow` whose head names it, and what extends it.
 ///
 /// A line `driver-reads: <driver> <kinds>` lets that driver's users `get`
-/// entries of those kinds on a trajectory an `Allow` to the driver is on,
-/// until the trajectory is closed or its mission ended.
+/// entries of those kinds that an `Allow` to the driver lists in its `reads`
+/// lines, until the trajectory is closed or its mission ended.
 final class SenderTable {
   SenderTable._(
     this.bytes,
@@ -1890,9 +1890,9 @@ final class _Readers implements ReadableLogbook {
 /// or it is on a decision chain whose `Allow` names [_driver]. An entry
 /// with no kind (no header, or lost bytes) is visible only to a reader
 /// granted every kind. `get` alone also reaches the kinds a `driver-reads:`
-/// line gives [_driver], on an open trajectory an `Allow` to it is on: that
-/// grant starts after the entries it covers, so a subscription, which has
-/// passed them, never sends them.
+/// line gives [_driver], for an entry an `Allow` to it lists in its `reads`
+/// lines, on an open trajectory: that grant starts after the entries it
+/// covers, so a subscription, which has passed them, never sends them.
 final class _ReaderView implements LogAsReaderSeesIt {
   _ReaderView(this._service, this._grant, this._driver);
 
