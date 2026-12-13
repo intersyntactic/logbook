@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
@@ -13,14 +14,29 @@ void main() {
       expect(Kind.parse('mission-ended'), Kind.missionEnded);
     });
 
-    test('parse refuses started, -, an empty name and other characters', () {
-      for (final bad in ['started', '-', '', 'tu/rn', 'tu rn', 'tü']) {
+    test('parse refuses the service kinds, -, an empty name and other '
+        'characters', () {
+      for (final bad in [
+        'started',
+        'users-assigned-uids',
+        'read-accepted',
+        'read-refused',
+        '-',
+        '',
+        'tu/rn',
+        'tu rn',
+        'tü',
+      ]) {
         expect(Kind.parse(bad), isNull, reason: bad);
       }
     });
 
-    test('read takes started as well, and nothing else parse refuses', () {
-      expect(Kind.read('started'), Kind.started);
+    test('read takes the service kinds as their own statics as well, and '
+        'nothing else parse refuses', () {
+      expect(Kind.read('started'), same(Kind.started));
+      expect(Kind.read('users-assigned-uids'), same(Kind.usersAssignedUids));
+      expect(Kind.read('read-accepted'), same(Kind.readAccepted));
+      expect(Kind.read('read-refused'), same(Kind.readRefused));
       expect(Kind.read('turn'), Kind.parse('turn'));
       for (final bad in ['-', '', 'tu/rn']) {
         expect(Kind.read(bad), isNull, reason: bad);
@@ -33,6 +49,56 @@ void main() {
         'users-assigned-to-trajectory',
       );
       expect('${Kind.trajectoryClosed}', 'trajectory-closed');
+      expect('${Kind.usersAssignedUids}', 'users-assigned-uids');
+      expect('${Kind.readAccepted}', 'read-accepted');
+      expect('${Kind.readRefused}', 'read-refused');
+    });
+
+    test('knows the kinds only the service writes', () {
+      for (final kind in [
+        Kind.started,
+        Kind.usersAssignedUids,
+        Kind.readAccepted,
+        Kind.readRefused,
+        Kind.read('read-refused')!,
+      ]) {
+        expect(kind.writtenOnlyByService, isTrue, reason: '$kind');
+      }
+      for (final kind in [
+        Kind.usersAssignedToTrajectory,
+        Kind.take,
+        Kind.outcomeOfProposedAction,
+        Kind.parse('turn')!,
+      ]) {
+        expect(kind.writtenOnlyByService, isFalse, reason: '$kind');
+      }
+    });
+
+    test('parse returns a SenderWritableKind, the static for a known name', () {
+      final SenderWritableKind? turn = Kind.parse('turn');
+      expect(turn, isNotNull);
+      expect(Kind.parse('take'), same(Kind.take));
+      expect(Kind.read('take'), same(Kind.take));
+    });
+
+    test('every static in kind.dart reads back as itself, with its own '
+        'writer', () async {
+      final kindFile = await Isolate.resolvePackageUri(
+        Uri.parse('package:is_logbook_format/src/kind.dart'),
+      );
+      final source = File.fromUri(kindFile!).readAsStringSync();
+      final statics = RegExp(
+        r"static final \w+ = (Kind|SenderWritableKind)\._\(\s*'([^']+)'",
+      ).allMatches(source).toList();
+      expect(statics, hasLength(13));
+      for (final m in statics) {
+        final name = m[2]!;
+        final kind = Kind.read(name);
+        expect(kind, isNotNull, reason: name);
+        // A name missing from the lookup would read back as a fresh object.
+        expect(Kind.read(name), same(kind), reason: name);
+        expect(kind!.writtenOnlyByService, m[1] == 'Kind', reason: name);
+      }
     });
   });
 

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.9.0
+
+Breaking.
+
+- `Kind.usersAssignedUids`, `Kind.readAccepted` and `Kind.readRefused`:
+  the kinds the logbook service writes itself, beside `Kind.started`.
+- `SenderWritableKind`: a `Kind` a sender may write. `Kind.parse` returns
+  one, and the statics a sender may write are one, so code that takes a
+  `SenderWritableKind` cannot be handed a service kind.
+- `Kind.parse` refuses all four service kinds, not only `started`.
+  `Kind.parse('read-accepted')!` and the like now throw; use the statics.
+- `Kind.read` returns the static itself for every named kind, and
+  `Kind.parse` for every named kind a sender may write, so `identical`
+  holds as well as `==`.
+- `Kind.writtenOnlyByService`: true exactly when a kind is not a
+  `SenderWritableKind`.
+- `TakeBody` and `TakeNonce`, the body of a `take` entry, moved here from
+  is_driver_version_check unchanged. Import them from this package.
+- `DriverHeadedBody` keeps an unmodifiable copy of `rest`, as
+  `DecisionBody` does, rather than a view of the caller's buffer. Its
+  constructor is no longer `const`.
+
 ## 0.8.0
 
 Breaking.

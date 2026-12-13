@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:is_content_id/is_content_id.dart';
 
 import 'attached_body.dart';
+import 'body_lines.dart';
 
 /// The name of a driver, as the sender table's `driver:` line and an
 /// `Allow` decision's `driver` line write it: letters, digits, `.`, `_`
@@ -103,9 +104,6 @@ final class DecisionBody {
   /// The largest millisecond count a [DateTime] holds.
   static const _maxMs = 8640000000000000;
 
-  static Uint8List _frozen(Uint8List bytes) =>
-      Uint8List.fromList(bytes).asUnmodifiableView();
-
   /// [body] read back; null when it has no parent line, no empty line ending
   /// the head, or a head that is neither empty nor a whole [AllowHead].
   static DecisionBody? parse(Uint8List body) {
@@ -114,8 +112,9 @@ final class DecisionBody {
     final headLines = <String>[];
     var after = attached.rest;
     while (true) {
-      final (line, next) = _line(after);
-      if (line == null) return null;
+      final read = firstLine(after);
+      if (read == null) return null;
+      final (line, next) = read;
       after = next;
       if (line.isEmpty) break;
       headLines.add(line);
@@ -143,7 +142,7 @@ final class DecisionBody {
       return null;
     }
     final driver = DriverName.parse(driverLine.substring(_driver.length));
-    final ms = _natural(untilLine.substring(_validUntil.length));
+    final ms = naturalNumber(untilLine.substring(_validUntil.length));
     if (driver == null || ms == null || ms > _maxMs) return null;
     final reads = <ObjectId>{};
     for (final line in readsLines) {
@@ -181,9 +180,15 @@ final class DecisionBody {
 /// it is the driver derived from the suit, so the logbook checks the
 /// sender against the sender table without knowing suits.
 final class DriverHeadedBody {
-  const DriverHeadedBody(this.driver, this.rest);
+  const DriverHeadedBody._(this.driver, this.rest);
+
+  factory DriverHeadedBody(DriverName driver, Uint8List rest) =>
+      DriverHeadedBody._(driver, _frozen(rest));
 
   final DriverName driver;
+
+  /// The bytes after the driver line, which the logbook never reads; an
+  /// unmodifiable copy.
   final Uint8List rest;
 
   static const _driver = 'driver ';
@@ -191,8 +196,10 @@ final class DriverHeadedBody {
   /// [body] read back; null unless its first line is a whole
   /// `driver <name>`.
   static DriverHeadedBody? parse(Uint8List body) {
-    final (driverLine, rest) = _line(body);
-    if (driverLine == null || !driverLine.startsWith(_driver)) return null;
+    final read = firstLine(body);
+    if (read == null) return null;
+    final (driverLine, rest) = read;
+    if (!driverLine.startsWith(_driver)) return null;
     return switch (DriverName.parse(driverLine.substring(_driver.length))) {
       final driver? => DriverHeadedBody(driver, rest),
       null => null,
@@ -203,17 +210,7 @@ final class DriverHeadedBody {
       Uint8List.fromList([...ascii.encode('$_driver$driver\n'), ...rest]);
 }
 
-/// The first line of [bytes] without its newline, and what follows it; a
-/// null line when [bytes] has no newline or the line is not ASCII.
-(String?, Uint8List) _line(Uint8List bytes) {
-  final nl = bytes.indexOf(0x0a);
-  if (nl < 0) return (null, bytes);
-  final line = Uint8List.sublistView(bytes, 0, nl);
-  if (line.any((b) => b > 0x7f)) return (null, bytes);
-  return (ascii.decode(line), Uint8List.sublistView(bytes, nl + 1));
-}
-
-/// [s] as a non-negative integer written one way only: digits, no sign, no
-/// leading zero, at most 16 of them so it fits a Dart int. Null otherwise.
-int? _natural(String s) =>
-    RegExp(r'^(0|[1-9][0-9]{0,15})$').hasMatch(s) ? int.parse(s) : null;
+/// An unmodifiable copy of [bytes], so a body never shares the buffer it
+/// was read from or built with.
+Uint8List _frozen(Uint8List bytes) =>
+    Uint8List.fromList(bytes).asUnmodifiableView();

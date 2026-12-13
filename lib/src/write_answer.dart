@@ -1,5 +1,6 @@
 import 'package:is_content_id/is_content_id.dart';
 
+import 'body_lines.dart';
 import 'kind.dart';
 import 'user_id.dart';
 
@@ -182,7 +183,7 @@ sealed class WriteRefusal extends WriteAnswer {
         user.substring(_unknownUser.length),
       );
     }
-    return switch (_userId(user)) {
+    return switch (userIdText(user)) {
       final id? => RefusedKindForUser(kind, id),
       null => null,
     };
@@ -548,11 +549,3 @@ final class RefusedInUse extends WriteRefusal {
 final _lineBreak = RegExp(r'[\r\n]');
 
 String _oneLine(String text) => text.replaceAll(_lineBreak, ' ');
-
-/// A uid written one way only: digits, no sign, no leading zero.
-final _uidDigits = RegExp(r'^(0|[1-9][0-9]{0,9})$');
-
-/// [s] as a user id; null unless it matches [_uidDigits] and
-/// [UserId.parse] takes the number.
-UserId? _userId(String s) =>
-    _uidDigits.hasMatch(s) ? UserId.parse(int.parse(s)) : null;
