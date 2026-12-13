@@ -1,6 +1,7 @@
 import 'package:is_content_id/is_content_id.dart';
 
 import 'kind.dart';
+import 'user_id.dart';
 
 /// The one line the logbook's write socket answers a request with: the
 /// entry it added, why it refused the request, or why adding it failed.
@@ -181,8 +182,8 @@ sealed class WriteRefusal extends WriteAnswer {
         user.substring(_unknownUser.length),
       );
     }
-    return switch (_uid(user)) {
-      final uid? => RefusedKindForUser.forUid(kind, uid),
+    return switch (_userId(user)) {
+      final id? => RefusedKindForUser(kind, id),
       null => null,
     };
   }
@@ -352,21 +353,19 @@ final class RefusedKindForUnreadUser extends WriteRefusal {
 }
 
 /// `refused kind <kind> for user <uid>`: the sender table does not give
-/// [kind] to the user with [uid].
+/// [kind] to [user]. A sender the kernel does not name is
+/// [RefusedKindForUnreadUser] instead.
 final class RefusedKindForUser extends WriteRefusal {
-  const RefusedKindForUser._(this.kind, this.uid);
-
-  /// Null when [uid] is outside `uid_t`'s 32 bits.
-  static RefusedKindForUser? forUid(Kind kind, int uid) =>
-      uid >= 0 && uid <= _maxUid ? RefusedKindForUser._(kind, uid) : null;
+  const RefusedKindForUser(this.kind, this.user);
 
   final Kind kind;
 
-  /// The sender's user id, as the kernel gave it.
-  final int uid;
+  /// The sender, as the kernel named it.
+  final UserId user;
 
   @override
-  String get why => '${WriteRefusal._kind}$kind${WriteRefusal._forUser}$uid';
+  String get why =>
+      '${WriteRefusal._kind}$kind${WriteRefusal._forUser}${user.number}';
 }
 
 /// `refused duplicate <entry>`: exactly these bytes are already [entry].
@@ -550,12 +549,9 @@ final _lineBreak = RegExp(r'[\r\n]');
 
 String _oneLine(String text) => text.replaceAll(_lineBreak, ' ');
 
-const _maxUid = 0xFFFFFFFF;
-
-/// [s] as a uid written one way only: digits, no sign, no leading zero,
-/// within `uid_t`'s 32 bits. Null otherwise.
-int? _uid(String s) {
+/// [s] as a user id written one way only: digits, no sign, no leading
+/// zero. Null otherwise, or when [UserId.parse] refuses the number.
+UserId? _userId(String s) {
   if (!RegExp(r'^(0|[1-9][0-9]{0,9})$').hasMatch(s)) return null;
-  final n = int.parse(s);
-  return n <= _maxUid ? n : null;
+  return UserId.parse(int.parse(s));
 }

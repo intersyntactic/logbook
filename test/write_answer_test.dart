@@ -25,11 +25,18 @@ void main() {
       turn,
       'peer credentials are only read on Linux and macOS',
     ),
-    'refused kind turn for user 501': RefusedKindForUser.forUid(turn, 501)!,
-    'refused kind started for user 0': RefusedKindForUser.forUid(
+    'refused kind turn for user 501': RefusedKindForUser(
+      turn,
+      UserId.parse(501)!,
+    ),
+    'refused kind started for user 0': RefusedKindForUser(
       Kind.started,
-      0,
-    )!,
+      UserId.parse(0)!,
+    ),
+    'refused kind turn for user 4294967293': RefusedKindForUser(
+      turn,
+      UserId.parse(4294967293)!,
+    ),
     'refused duplicate $a': RefusedDuplicate(idA),
     'refused unknown $b': RefusedUnknown(idB),
     'refused not-tip $a': RefusedNotTip(idA),
@@ -138,10 +145,10 @@ void main() {
         isA<RefusedNotTip>().having((r) => r.tip, 'tip', idA),
       );
       expect(
-        WriteAnswer.parse('refused kind turn for user 4294967295'),
+        WriteAnswer.parse('refused kind turn for user 4294967293'),
         isA<RefusedKindForUser>()
             .having((r) => r.kind, 'kind', turn)
-            .having((r) => r.uid, 'uid', 0xFFFFFFFF),
+            .having((r) => r.user, 'user', UserId.parse(4294967293)),
       );
       expect(
         WriteAnswer.parse('refused kind turn for user unknown: no: x'),
@@ -233,9 +240,34 @@ void main() {
       });
     });
 
-    test('a refusal that carries a value refuses one it cannot hold', () {
-      expect(RefusedKindForUser.forUid(turn, -1), isNull);
-      expect(RefusedKindForUser.forUid(turn, 0x100000000), isNull);
+    test('a for-user line naming a user the kernel does not know is no '
+        'answer', () {
+      for (final uid in [65534, 4294967294, 4294967295, 4294967296]) {
+        expect(
+          WriteAnswer.parse('refused kind turn for user $uid'),
+          isNull,
+          reason: '$uid',
+        );
+      }
+    });
+
+    group('UserId.parse', () {
+      test('takes an ordinary uid and root', () {
+        expect(UserId.parse(501)?.number, 501);
+        expect(UserId.parse(0)?.number, 0);
+      });
+
+      test('refuses the overflow uid, nobody and (uid_t)-1', () {
+        expect(UserId.parse(65534), isNull);
+        expect(UserId.parse(4294967294), isNull);
+        expect(UserId.parse(4294967295), isNull);
+      });
+
+      test('refuses numbers outside uid_t', () {
+        expect(UserId.parse(-1), isNull);
+        expect(UserId.parse(-2), isNull);
+        expect(UserId.parse(4294967296), isNull);
+      });
     });
 
     test('a user name is one word', () {
