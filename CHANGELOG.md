@@ -4,10 +4,11 @@
 
 Breaking.
 
-- `UserId`: a uid that names one real user, moved here from
-  is_unix_socket_user_check unchanged. `UserId.parse` returns null for a
-  number outside `uid_t`'s 32 bits and for the ids the kernel uses to say
-  it does not know the user: 65534, 4294967294 and 4294967295.
+- `UserId`: a uid that can stand for one user, moved here from
+  is_unix_socket_user_check with the same checks. `UserId.parse` returns
+  null for a number outside `uid_t`'s 32 bits, for the ids the kernel uses
+  to say it does not know the user, and for `nobody`: 65534, 4294967294
+  and 4294967295. It does not check that an account holds the id.
 - `RefusedKindForUser` holds a `UserId` as `user`, in a public `const`
   constructor. `forUid` and the `int uid` field are gone:
   `RefusedKindForUser.forUid(kind, id.number)!` becomes

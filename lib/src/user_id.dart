@@ -1,5 +1,6 @@
-/// A user id that names one real user: never one the kernel uses to say it
-/// does not know the user.
+/// A user id that can stand for one user: never one the kernel uses to say
+/// it does not know the user, and never `nobody`. Whether an account holds
+/// the id is not checked; [parse] sees only the number.
 ///
 /// [parse] refuses:
 /// - 65534, the overflow uid Linux reports for a user unmapped in the

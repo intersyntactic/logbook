@@ -549,9 +549,10 @@ final _lineBreak = RegExp(r'[\r\n]');
 
 String _oneLine(String text) => text.replaceAll(_lineBreak, ' ');
 
-/// [s] as a user id written one way only: digits, no sign, no leading
-/// zero. Null otherwise, or when [UserId.parse] refuses the number.
-UserId? _userId(String s) {
-  if (!RegExp(r'^(0|[1-9][0-9]{0,9})$').hasMatch(s)) return null;
-  return UserId.parse(int.parse(s));
-}
+/// A uid written one way only: digits, no sign, no leading zero.
+final _uidDigits = RegExp(r'^(0|[1-9][0-9]{0,9})$');
+
+/// [s] as a user id; null unless it matches [_uidDigits] and
+/// [UserId.parse] takes the number.
+UserId? _userId(String s) =>
+    _uidDigits.hasMatch(s) ? UserId.parse(int.parse(s)) : null;
