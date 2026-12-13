@@ -8,9 +8,13 @@ speaks, without the code that writes it:
   (`FileSetId`) and the bytes (`ObjectId`).
 - `EntryHash`: the sha256 of an entry. `EntryHash.origin` is what the first
   entry names as the one before it: `printf 'is_logbook/1' | shasum -a 256`.
-- `Kind`: the first line of an entry's bytes. `Kind.parse` takes a kind a
-  sender may write. `Kind.read` also takes `started`, which only the
-  service writes.
+- `Kind`: the first line of an entry's bytes. `Kind.parse` returns a
+  `SenderWritableKind`, a kind a sender may write, and refuses the four
+  only the service writes: `started`, `users-assigned-uids`,
+  `read-accepted` and `read-refused`. `Kind.read` takes those too.
+- `TakeBody`: a `take` entry's body, `user <uid>` and `nonce <hex>`, where
+  the nonce is a `TakeNonce`: sixteen random bytes a driver's process
+  mints once at start.
 - `AttachedBody`: an attaching entry's parent line and the rest.
 - `DecisionBody`: a decision's parent line, its head, an empty line,
   then the airlock's own bytes. Only an `Allow` has head lines:

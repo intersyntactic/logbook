@@ -104,9 +104,6 @@ final class DecisionBody {
   /// The largest millisecond count a [DateTime] holds.
   static const _maxMs = 8640000000000000;
 
-  static Uint8List _frozen(Uint8List bytes) =>
-      Uint8List.fromList(bytes).asUnmodifiableView();
-
   /// [body] read back; null when it has no parent line, no empty line ending
   /// the head, or a head that is neither empty nor a whole [AllowHead].
   static DecisionBody? parse(Uint8List body) {
@@ -183,9 +180,15 @@ final class DecisionBody {
 /// it is the driver derived from the suit, so the logbook checks the
 /// sender against the sender table without knowing suits.
 final class DriverHeadedBody {
-  const DriverHeadedBody(this.driver, this.rest);
+  const DriverHeadedBody._(this.driver, this.rest);
+
+  factory DriverHeadedBody(DriverName driver, Uint8List rest) =>
+      DriverHeadedBody._(driver, _frozen(rest));
 
   final DriverName driver;
+
+  /// The bytes after the driver line, which the logbook never reads; an
+  /// unmodifiable copy.
   final Uint8List rest;
 
   static const _driver = 'driver ';
@@ -206,3 +209,8 @@ final class DriverHeadedBody {
   Uint8List encode() =>
       Uint8List.fromList([...ascii.encode('$_driver$driver\n'), ...rest]);
 }
+
+/// An unmodifiable copy of [bytes], so a body never shares the buffer it
+/// was read from or built with.
+Uint8List _frozen(Uint8List bytes) =>
+    Uint8List.fromList(bytes).asUnmodifiableView();

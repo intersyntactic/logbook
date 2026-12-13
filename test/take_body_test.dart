@@ -23,6 +23,7 @@ void main() {
     test('changing the bytes it hands out leaves it unchanged', () {
       final n = TakeNonce.parse('0' * 32)!;
       n.bytes[0] = 0xff;
+      expect(n.bytes, List.filled(TakeNonce.length, 0));
       expect(n.hex, '0' * 32);
     });
   });

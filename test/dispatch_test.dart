@@ -39,6 +39,14 @@ void main() {
       expect(read.rest, isEmpty);
     });
 
+    test('keeps its own copy of the rest, which cannot be changed', () {
+      final buffer = bytes('driver web-request\nab\n');
+      final read = DriverHeadedBody.parse(buffer)!;
+      buffer[buffer.length - 2] = 0x7a;
+      expect(utf8.decode(read.rest), 'ab\n');
+      expect(() => read.rest[0] = 0x7a, throwsUnsupportedError);
+    });
+
     test('refuses a body whose first line is not a whole driver line', () {
       for (final bad in [
         '',

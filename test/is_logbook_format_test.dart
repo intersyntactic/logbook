@@ -72,6 +72,30 @@ void main() {
         expect(kind.writtenOnlyByService, isFalse, reason: '$kind');
       }
     });
+
+    test('parse returns a SenderWritableKind, the static for a known name', () {
+      final SenderWritableKind? turn = Kind.parse('turn');
+      expect(turn, isNotNull);
+      expect(Kind.parse('take'), same(Kind.take));
+      expect(Kind.read('take'), same(Kind.take));
+    });
+
+    test('every static in kind.dart reads back as itself, with its own '
+        'writer', () {
+      final source = File('lib/src/kind.dart').readAsStringSync();
+      final statics = RegExp(
+        r"static final \w+ = (Kind|SenderWritableKind)\._\(\s*'([^']+)'",
+      ).allMatches(source).toList();
+      expect(statics, hasLength(13));
+      for (final m in statics) {
+        final name = m[2]!;
+        final kind = Kind.read(name);
+        expect(kind, isNotNull, reason: name);
+        // A name missing from the lookup would read back as a fresh object.
+        expect(Kind.read(name), same(kind), reason: name);
+        expect(kind!.writtenOnlyByService, m[1] == 'Kind', reason: name);
+      }
+    });
   });
 
   group('LogbookEntry', () {
