@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.13.1
+
+- **A jit snapshot names its code only by the hash it was built with.**
+  `codeHash` measured the source on disk in every run that wasn't
+  ahead-of-time, and a `dart compile jit-snapshot` build isn't. So a jit
+  snapshot beside its package's source named itself after that source,
+  whatever it was built from, and one given its define but away from the
+  source didn't open. Now only a run whose script is `.dart` source
+  measures. Every build (an exe, a jit snapshot or a kernel file) takes
+  the define, and without it doesn't open. A kernel build already did.
+- `dart test` runs from a kernel file unless its compiler is `source`, so
+  the package's `dart_test.yaml` now sets `compilers: [source]`. A
+  package whose tests call `codeHash` needs the same line.
+
 ## 0.13.0
 
 - **Breaking: `driver-reads:` reaches only what an `Allow` lists.** An

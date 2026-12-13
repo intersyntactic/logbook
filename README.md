@@ -139,8 +139,12 @@ by the program itself:
       built: _built,
     );
 
-A compiled build gets the define's hash, or null without one. A run from
-source gets the measured hash, and a define that doesn't match it throws.
+A build (an exe, a jit snapshot or a kernel file) gets the define's hash,
+or null without one. A run from `.dart` source gets the measured hash, and
+a define that doesn't match it throws. `dart test` compiles tests to a
+kernel file unless its compiler is `source`, so a package whose tests
+open a logbook, or call `codeHash`, sets `compilers: [source]` in its
+`dart_test.yaml`.
 `measuredCodeHash` gives the measured hash alone, which is what a
 `code_hash` command prints.
 

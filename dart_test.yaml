@@ -1,0 +1,3 @@
+# The logbook names its code by the source on disk only when it runs from
+# `.dart` source; a test run compiled to kernel would not open a logbook.
+compilers: [source]

@@ -119,24 +119,34 @@ void main() {
     });
   }
 
-  group('a compiled build', () {
+  group('a build', () {
     late Directory build;
     late String define;
 
-    /// test/open_compiled.dart compiled with [args] into [into], or [build],
-    /// run on [dir].
-    String runCompiled(List<String> args, String name, {Directory? into}) {
-      final exe = '${(into ?? build).path}/$name';
+    /// test/open_compiled.dart compiled by `dart compile <format>` with
+    /// [args] into [into], or [build], run on [dir]. A jit snapshot's
+    /// training run, from source, opens a logbook of its own.
+    String runBuilt(
+      String format,
+      List<String> args,
+      String name, {
+      Directory? into,
+    }) {
+      final out = '${(into ?? build).path}/$name.$format';
       final c = Process.runSync('dart', [
         'compile',
-        'exe',
+        format,
         ...args,
-        'test/open_compiled.dart',
         '-o',
-        exe,
+        out,
+        'test/open_compiled.dart',
+        if (format == 'jit-snapshot')
+          (Directory('${build.path}/training-$name')..createSync()).path,
       ]);
       expect(c.exitCode, 0, reason: '${c.stdout}${c.stderr}');
-      final r = Process.runSync(exe, [dir.path]);
+      final r = format == 'exe'
+          ? Process.runSync(out, [dir.path])
+          : Process.runSync('dart', [out, dir.path]);
       expect(r.exitCode, 0, reason: r.stderr as String);
       return (r.stdout as String).trim();
     }
@@ -153,18 +163,9 @@ void main() {
       expect(define, '-Dis_logbook.code=${Logbook.ownHash()!.hex}');
     });
 
-    test('given the define, opens and names this code', () {
-      expect(runCompiled([define], 'with'), Logbook.ownHash()!.hex);
-      expect(logbook.check(), isA<Intact>());
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('without it, does not open', () {
-      expect(runCompiled([], 'without'), 'null');
-    }, timeout: const Timeout(Duration(minutes: 2)));
-
     /// A folder in [build] whose `.dart_tool/package_config.json` is this
-    /// package's, with `is_logbook`'s root replaced by [root]. A compiled
-    /// build in it resolves packages through that file.
+    /// package's, with `is_logbook`'s root replaced by [root]. A build in it
+    /// resolves packages through that file.
     Directory placedUnder(String name, String root) {
       final placed = Directory('${build.path}/$name')
         ..createSync(recursive: true);
@@ -181,15 +182,34 @@ void main() {
       return placed;
     }
 
-    test('given the define, opens where the package source is gone', () {
-      final gone = placedUnder('gone', '${build.uri}missing/');
-      expect(runCompiled([define], 'with', into: gone), Logbook.ownHash()!.hex);
-    }, timeout: const Timeout(Duration(minutes: 2)));
+    for (final format in ['exe', 'jit-snapshot', 'kernel']) {
+      group('by $format', () {
+        test('given the define, opens and names this code', () {
+          expect(runBuilt(format, [define], 'with'), Logbook.ownHash()!.hex);
+          expect(logbook.check(), isA<Intact>());
+        }, timeout: const Timeout(Duration(minutes: 2)));
 
-    test('without it, does not open even beside the package source', () {
-      final beside = placedUnder('beside', Directory.current.uri.toString());
-      expect(runCompiled([], 'without', into: beside), 'null');
-    }, timeout: const Timeout(Duration(minutes: 2)));
+        test('without it, does not open', () {
+          expect(runBuilt(format, [], 'without'), 'null');
+        }, timeout: const Timeout(Duration(minutes: 2)));
+
+        test('given the define, opens where the package source is gone', () {
+          final gone = placedUnder('gone-$format', '${build.uri}missing/');
+          expect(
+            runBuilt(format, [define], 'with', into: gone),
+            Logbook.ownHash()!.hex,
+          );
+        }, timeout: const Timeout(Duration(minutes: 2)));
+
+        test('without it, does not open even beside the package source', () {
+          final beside = placedUnder(
+            'beside-$format',
+            Directory.current.uri.toString(),
+          );
+          expect(runBuilt(format, [], 'without', into: beside), 'null');
+        }, timeout: const Timeout(Duration(minutes: 2)));
+      });
+    }
 
     test('from source, refuses a define that is not this code', () {
       final other = ObjectId.of(bytesOf('other code')).hex;
