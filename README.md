@@ -105,7 +105,8 @@ exits, so check that line by eye. A program that embeds this package is
 covered only as far as these `lib/` folders: its own code could write any
 entry, stamped with this package's hash.
 
-The logbook computes the same hash from its own source when it opens. Add the
+Run from source, the logbook computes the same hash from that source when it
+opens; a build is given it when it's compiled (below). Add the
 hash you checked to `approved` beside the entries, one per line: the line
 `shasum` prints will do as it is, and anything after the hash on its line is
 yours, such as when you checked it. Every entry names the code that wrote it,
@@ -139,8 +140,16 @@ by the program itself:
       built: _built,
     );
 
-A compiled build gets the define's hash, or null without one. A run from
-source gets the measured hash, and a define that doesn't match it throws.
+A build (an exe, an AOT or jit snapshot, or a kernel file) gets the
+define's hash, or null without one. A run from source gets the measured
+hash, and a define that doesn't match it throws. Which one a run is comes
+from what its script holds, not its name: Dart source is UTF-8 and starts
+with none of the magics the VM runs files by. A snapshot or kernel file is
+never UTF-8, and a kernel list (`#@dill`) or bytecode file (`3CBD`) starts
+with its magic. `dart test` compiles tests to a kernel
+file unless its compiler is `source`, so a package whose tests open a
+logbook, or call `codeHash`, sets `compilers: [source]` in its
+`dart_test.yaml`.
 `measuredCodeHash` gives the measured hash alone, which is what a
 `code_hash` command prints.
 

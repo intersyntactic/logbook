@@ -1,0 +1,3 @@
+# The logbook names its code by the source on disk only when it runs from
+# source; a test run compiled to kernel takes the define, so would not open.
+compilers: [source]

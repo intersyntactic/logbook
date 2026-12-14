@@ -3,12 +3,13 @@
 /// can check it without running the program (the README's "Checking it").
 ///
 /// [codeHash] decides where the hash comes from. Run from source, it is
-/// measured, and a define given as well must match it. In a compiled build
-/// it is only the define: a compiled build resolves packages through
-/// whatever `.dart_tool/package_config.json` sits above it now, not the
-/// source it was compiled from, so it never measures.
+/// measured, and a define given as well must match it. In any build, an
+/// exe, a jit snapshot or a kernel file, it is only the define: a build
+/// resolves packages through whatever `.dart_tool/package_config.json` sits
+/// above it now, not the source it was compiled from, so it never measures.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -54,15 +55,63 @@ final class CodeFolder {
 }
 
 /// True in an ahead-of-time build, such as `dart compile exe`.
-const _compiled = bool.fromEnvironment('dart.vm.product');
+const _aheadOfTime = bool.fromEnvironment('dart.vm.product');
+
+/// Whether this program runs from its source, the only run whose source on
+/// disk is the code running: its script is Dart source, which is UTF-8 and
+/// starts with no file magic the VM runs by. A jit snapshot or kernel file
+/// is never UTF-8, and a kernel list (`#@dill`) or bytecode file (`3CBD`)
+/// starts with its magic, which no Dart source can. Decided by what the
+/// script holds, not its name, so a snapshot named `.dart` takes the define
+/// and a source script with no extension still measures. `dart test` runs a
+/// kernel file unless its compiler is `source`.
+bool get _runFromSource {
+  if (_aheadOfTime || !Platform.script.isScheme('file')) return false;
+  final RandomAccessFile script;
+  try {
+    script = File.fromUri(Platform.script).openSync();
+  } on FileSystemException {
+    return false;
+  }
+  try {
+    final head = script.readSync(4096);
+    if (_textMagics.any((m) => _startsWith(head, m))) return false;
+    // Not the last chunk, so a character cut off at the end isn't refused.
+    utf8.decoder
+        .startChunkedConversion(
+          StringConversionSink.fromStringSink(StringBuffer()),
+        )
+        .addSlice(head, 0, head.length, false);
+    return true;
+  } on FormatException {
+    return false;
+  } on FileSystemException {
+    return false;
+  } finally {
+    script.closeSync();
+  }
+}
+
+/// The magics of the files the VM runs that are text: a kernel list and a
+/// bytecode file.
+final _textMagics = [ascii.encode('#@dill\n'), ascii.encode('3CBD')];
+
+bool _startsWith(List<int> bytes, List<int> prefix) {
+  if (bytes.length < prefix.length) return false;
+  for (var i = 0; i < prefix.length; i++) {
+    if (bytes[i] != prefix[i]) return false;
+  }
+  return true;
+}
 
 /// The code hash of [folders] that a program names itself by. [built] is
 /// the value of the define named [define], read by the caller as
 /// `const String.fromEnvironment(define)`, since only the program being
 /// compiled can read its defines.
 ///
-/// In a compiled build: the define's hash, or null without one. Run from
-/// source: the [measuredCodeHash], or null when it cannot be measured.
+/// In a build (an exe, a jit snapshot or a kernel file): the define's hash,
+/// or null without one. Run from source: the [measuredCodeHash], or null
+/// when it cannot be measured.
 /// Throws a [StateError] when the define is not a code hash, or, run from
 /// source, is not the measured one.
 FileSetId? codeHash({
@@ -74,7 +123,7 @@ FileSetId? codeHash({
   if (built.isNotEmpty && given == null) {
     throw StateError('built with -D$define=$built, which is not a code hash.');
   }
-  if (_compiled) return given;
+  if (!_runFromSource) return given;
   final measured = measuredCodeHash(folders);
   if (given != null && measured != null && given != measured) {
     throw StateError(

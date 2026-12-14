@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.14.0
+
+- **Breaking: a package's tests open a logbook only with `compilers:
+  [source]`.** `dart test` runs tests from a kernel file unless its
+  compiler is `source`, and a kernel file is now a build, which takes the
+  define. Put `compilers: [source]` in `dart_test.yaml`, as this package
+  now does, in any package whose tests open a logbook or call `codeHash`.
+- **A jit snapshot names its code only by the hash it was built with.**
+  `codeHash` measured the source on disk in every run that wasn't
+  ahead-of-time, and a `dart compile jit-snapshot` build isn't. So a jit
+  snapshot beside its package's source named itself after that source,
+  whatever it was built from, and one given its define but away from the
+  source didn't open. Now a run measures only when its script is Dart
+  source, decided by what the script holds, not its name: UTF-8, which a
+  snapshot or kernel file never is, and not starting with a kernel list's
+  (`#@dill`) or bytecode file's (`3CBD`) magic, which are text. So a snapshot named `.dart` takes
+  the define, and a source script with no extension, such as a shebang
+  tool, still measures. Every build takes the define and without it
+  doesn't open; a kernel build already did.
+
 ## 0.13.0
 
 - **Breaking: `driver-reads:` reaches only what an `Allow` lists.** An
