@@ -277,6 +277,24 @@ void main() {
       }
     }, timeout: const Timeout(Duration(minutes: 1)));
 
+    test('from source, still opens after its script is gone if it opened '
+        'before', () {
+      final beside = placedUnder(
+        'beside-deleted-script',
+        Directory.current.uri.toString(),
+      );
+      final script = File('test/open_after_deleting_itself.dart')
+          .copySync('${beside.path}/open_after_deleting_itself.dart');
+      final r = Process.runSync('dart', [
+        script.path,
+        dir.path,
+        'opened-first',
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect((r.stdout as String).trim(), Logbook.ownHash()!.hex);
+      expect(script.existsSync(), isFalse);
+    }, timeout: const Timeout(Duration(minutes: 1)));
+
     test('from source, refuses a define that is not this code', () {
       final other = ObjectId.of(bytesOf('other code')).hex;
       final own = Logbook.ownHash()!.hex;

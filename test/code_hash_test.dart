@@ -101,9 +101,22 @@ void main() {
       File('$name/a.dart').writeAsStringSync('// a\n');
       final folders = [CodeFolder.under('is_logbook', name)];
       final first = codeHash(folders: folders, define: 'x.code', built: '');
+      expect(first, isNotNull, reason: 'run from source, so it measures');
       File('$name/b.dart').writeAsStringSync('// b\n');
       expect(measuredCodeHash(folders), isNot(first));
       expect(codeHash(folders: folders, define: 'x.code', built: ''), first);
+    });
+
+    test('is null when a listed file cannot be read', () {
+      final name = 'unreadable_$pid';
+      final folder = Directory(name)..createSync();
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final file = File('$name/a.dart')..writeAsStringSync('// a\n');
+      final folders = [CodeFolder.under('is_logbook', name)];
+      expect(measuredCodeHash(folders), isNotNull);
+      Process.runSync('chmod', ['000', file.path]);
+      addTearDown(() => Process.runSync('chmod', ['644', file.path]));
+      expect(measuredCodeHash(folders), isNull);
     });
 
     test('refuses a define that is not a code hash', () {

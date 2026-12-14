@@ -19,13 +19,20 @@
   the define, and a source script with no extension, such as a shebang
   tool, still measures. Every build takes the define and without it
   doesn't open; a kernel build already did.
-- **A run whose script can't be read doesn't open.** Such a run counted
-  as a build, so a define given to a run from source whose script was
-  deleted after it started was taken without being checked. Now `codeHash`
-  gives null, define or not, and `Logbook.open` returns null.
+- **A run whose script can't be read, or isn't a file, doesn't open.**
+  Such a run counted as a build, so a define given to a run from source
+  whose script was deleted after it started was taken without being
+  checked. Now `codeHash` gives null and `Logbook.open` returns null. A
+  define that isn't a code hash still throws, whatever the run.
+- **How a run is classified is read once per isolate, and kept.** A script
+  changed or deleted after the first `codeHash`, by a deploy or a checkout,
+  no longer changes the answer, so a logbook that opened once still opens.
 - **A run from source names the code as it first measured it.** Each later
-  `codeHash` in the process gives that hash, so a logbook reopened after a
-  checkout doesn't name the checked-out code while the old code runs.
+  `codeHash` in the isolate gives that hash, so a logbook reopened after a
+  checkout doesn't name the checked-out code while the old code runs. An
+  isolate started with `Isolate.spawn` measures again.
+- **A `.dart` file that can't be read makes `measuredCodeHash` null**
+  rather than throwing.
 - **Breaking: on is_logbook_format ^0.9.0, is_logbook_client ^0.14.0,
   is_driver_version_check ^0.8.0 and is_unix_socket_user_check ^0.3.0.**
   A kind only the service writes (`started`, `users-assigned-uids`,
