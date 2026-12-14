@@ -14,7 +14,8 @@ import 'package:is_logbook_format/is_logbook_format.dart'
         RefusedDecidedAgain,
         RefusedKindForUser,
         RefusedReadsNotOnTrajectory,
-        RefusedWithoutDetail;
+        RefusedWithoutDetail,
+        SenderWritableKind;
 import 'package:is_shapes/is_shapes.dart' show TrajectoryId;
 import 'package:test/test.dart';
 
@@ -22,7 +23,7 @@ import 'logbook_service.dart';
 
 Uint8List bytesOf(String s) => utf8.encode(s);
 
-Kind kind(String name) => Kind.parse(name)!;
+SenderWritableKind kind(String name) => Kind.parse(name)!;
 
 /// A server at [path] that answers every connection with [answer], or never
 /// answers when it is null.
@@ -214,7 +215,7 @@ void main() {
       expect(await items.moveNext(), isTrue);
       final head = (items.current as CaughtUp).head!;
       expect(head, isNot(w));
-      expect(await kindOf(head), kind('read-accepted'));
+      expect(await kindOf(head), Kind.readAccepted);
       final b = await write('turn', 'b', a);
       expect(await items.moveNext(), isTrue);
       expect((items.current as Entry).id, b);
@@ -244,7 +245,7 @@ void main() {
       final items = await reader.subscribe(from: a).take(3).toList();
       expect((items[0] as Entry).id, w);
       final record = items[1] as Entry;
-      expect(record.kind, kind('read-accepted'));
+      expect(record.kind, Kind.readAccepted);
       expect((items[2] as CaughtUp).head, record.id);
       final all = await reader.subscribe().take(1).toList();
       expect((all.single as Entry).kind, Kind.started);
@@ -657,10 +658,7 @@ void main() {
           expect(aId.hex, a.hex);
           expect(bId.hex, b.hex);
           expect(bPrevious.hex, a.hex);
-          expect(
-            await kindOf(ObjectId.parse(head.hex)!),
-            kind('read-accepted'),
-          );
+          expect(await kindOf(ObjectId.parse(head.hex)!), Kind.readAccepted);
         case final other:
           fail('unexpected items: $other');
       }

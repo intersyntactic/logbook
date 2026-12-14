@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.14.0
+
+Moves to [is_logbook_format 0.9.0](https://pub.dev/packages/is_logbook_format/versions/0.9.0),
+where a kind only the service writes can't be parsed as one a sender may
+write.
+
+- Breaking: `LogbookWriter.write` takes a `SenderWritableKind`, so it can no
+  longer be handed `started`, `users-assigned-uids`, `read-accepted` or
+  `read-refused`. Make one with `Kind.parse` or a `Kind` static.
+  `Entry.kind` is still a `Kind`, read with `Kind.read`.
+- Breaking through the range: a program on is_logbook_format `^0.6.0` must
+  move to `^0.9.0` with it. Format's own breaks reach a caller that switches
+  over a `WriteRefusal`: `RefusedKindForUser` carries a `UserId` (`user`), not
+  an `int` (`uid`), and `RefusedNoUser`, `RefusedNotOneUser` and
+  `RefusedInUse` carry a `UserName`.
+- `refused kind <kind> for user <uid>` with uid 65534, 4294967294 or
+  4294967295 is no longer a refusal format reads, so this client reads it as
+  `Unanswered`. A service on format 0.9.0 never writes it.
+
 ## 0.13.0
 
 Moves to [is_logbook_format 0.6.0](https://pub.dev/packages/is_logbook_format/versions/0.6.0),

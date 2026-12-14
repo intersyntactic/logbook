@@ -174,7 +174,7 @@ final class LogbookWriter {
   /// second is [AlreadyRecorded]. A writer that means two puts something in
   /// the body that tells them apart.
   Future<WriteResult> write(
-    Kind kind,
+    SenderWritableKind kind,
     List<int> body, {
     ObjectId? previous,
   }) async {
