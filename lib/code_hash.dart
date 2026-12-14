@@ -57,38 +57,57 @@ final class CodeFolder {
 /// True in an ahead-of-time build, such as `dart compile exe`.
 const _aheadOfTime = bool.fromEnvironment('dart.vm.product');
 
-/// Whether this program runs from its source, the only run whose source on
-/// disk is the code running: its script is Dart source, which is UTF-8 and
-/// starts with no file magic the VM runs by. A jit snapshot or kernel file
-/// is never UTF-8, and a kernel list (`#@dill`) or bytecode file (`3CBD`)
-/// starts with its magic, which no Dart source can. Decided by what the
-/// script holds, not its name, so a snapshot named `.dart` takes the define
-/// and a source script with no extension still measures. `dart test` runs a
-/// kernel file unless its compiler is `source`.
-bool get _runFromSource {
-  if (_aheadOfTime || !Platform.script.isScheme('file')) return false;
+/// How this program runs, as its script says.
+enum _Run {
+  /// From its source, the only run whose source on disk is the code
+  /// running.
+  fromSource,
+
+  /// A build: an exe, a jit snapshot, a kernel file or list, or bytecode.
+  build,
+
+  /// Not known: the script is not a file, or could not be read. A run from
+  /// source whose script was deleted after it started looks like this.
+  unknown,
+}
+
+/// How this program runs. From source when its script is Dart source,
+/// which is UTF-8 and starts with no file magic the VM runs by. A jit
+/// snapshot or kernel file is never UTF-8, and a kernel list (`#@dill`) or
+/// bytecode file (`3CBD`) starts with its magic, which no Dart source can.
+/// Decided by what the script holds, not its name, so a snapshot named
+/// `.dart` takes the define and a source script with no extension still
+/// measures. `dart test` runs a kernel file unless its compiler is
+/// `source`.
+_Run get _run {
+  if (_aheadOfTime) return _Run.build;
+  if (!Platform.script.isScheme('file')) return _Run.unknown;
   final RandomAccessFile script;
   try {
     script = File.fromUri(Platform.script).openSync();
   } on FileSystemException {
-    return false;
+    return _Run.unknown;
   }
   try {
     final head = script.readSync(4096);
-    if (_textMagics.any((m) => _startsWith(head, m))) return false;
+    if (_textMagics.any((m) => _startsWith(head, m))) return _Run.build;
     // Not the last chunk, so a character cut off at the end isn't refused.
     utf8.decoder
         .startChunkedConversion(
           StringConversionSink.fromStringSink(StringBuffer()),
         )
         .addSlice(head, 0, head.length, false);
-    return true;
+    return _Run.fromSource;
   } on FormatException {
-    return false;
+    return _Run.build;
   } on FileSystemException {
-    return false;
+    return _Run.unknown;
   } finally {
-    script.closeSync();
+    try {
+      script.closeSync();
+    } on FileSystemException {
+      // What the script holds was already read, or its read already failed.
+    }
   }
 }
 
@@ -110,8 +129,11 @@ bool _startsWith(List<int> bytes, List<int> prefix) {
 /// compiled can read its defines.
 ///
 /// In a build (an exe, a jit snapshot or a kernel file): the define's hash,
-/// or null without one. Run from source: the [measuredCodeHash], or null
-/// when it cannot be measured.
+/// or null without one. Run from source: the [measuredCodeHash] as it was
+/// the first time this process measured [folders], so a later call names
+/// the code that started, not a checkout made since; null when it cannot be
+/// measured. Null, define or not, when the script cannot be read to tell
+/// which.
 /// Throws a [StateError] when the define is not a code hash, or, run from
 /// source, is not the measured one.
 FileSetId? codeHash({
@@ -123,8 +145,15 @@ FileSetId? codeHash({
   if (built.isNotEmpty && given == null) {
     throw StateError('built with -D$define=$built, which is not a code hash.');
   }
-  if (!_runFromSource) return given;
-  final measured = measuredCodeHash(folders);
+  switch (_run) {
+    case _Run.unknown:
+      return null;
+    case _Run.build:
+      return given;
+    case _Run.fromSource:
+      break;
+  }
+  final measured = _measuredOnce(folders);
   if (given != null && measured != null && given != measured) {
     throw StateError(
       'built with -D$define=$built, but this code hashes to '
@@ -171,4 +200,18 @@ bool _listFolder(CodeFolder folder, Map<ListedPath, ObjectId> files) {
     files[path] = ObjectId.of(f.readAsBytesSync());
   }
   return true;
+}
+
+/// Each list of folders' first measured hash in this process, by its
+/// folders' prefixes joined with newlines.
+final _measured = <String, FileSetId>{};
+
+/// [measuredCodeHash] of [folders], measured only until it first succeeds
+/// in this process.
+FileSetId? _measuredOnce(List<CodeFolder> folders) {
+  final key = [for (final f in folders) f.prefix].join('\n');
+  if (_measured[key] case final hash?) return hash;
+  final hash = measuredCodeHash(folders);
+  if (hash != null) _measured[key] = hash;
+  return hash;
 }

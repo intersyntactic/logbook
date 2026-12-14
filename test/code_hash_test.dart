@@ -94,6 +94,18 @@ void main() {
       );
     });
 
+    test('names the code as it first measured it, not a checkout since', () {
+      final name = 'measure_once_$pid';
+      final folder = Directory(name)..createSync();
+      addTearDown(() => folder.deleteSync(recursive: true));
+      File('$name/a.dart').writeAsStringSync('// a\n');
+      final folders = [CodeFolder.under('is_logbook', name)];
+      final first = codeHash(folders: folders, define: 'x.code', built: '');
+      File('$name/b.dart').writeAsStringSync('// b\n');
+      expect(measuredCodeHash(folders), isNot(first));
+      expect(codeHash(folders: folders, define: 'x.code', built: ''), first);
+    });
+
     test('refuses a define that is not a code hash', () {
       expect(
         () => codeHash(folders: binAndLib, define: 'x.code', built: 'x'),
