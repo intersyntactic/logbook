@@ -76,7 +76,7 @@ import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_driver_version_check/is_driver_version_check.dart'
-    show DriverVersion, DriverVersionExpectedBody, TakeBody, UnitName;
+    show DriverVersion, DriverVersionExpectedBody, UnitName;
 import 'package:is_logbook_format/is_logbook_format.dart';
 import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
 
@@ -115,11 +115,9 @@ enum OwnershipKind {
   /// of its kind, so the same version can be expected again after another.
   driverVersionExpected;
 
-  static final _usersAssignedUids = Kind.parse('users-assigned-uids')!;
-
   Kind get kind => switch (this) {
     usersAssignedToTrajectory => Kind.usersAssignedToTrajectory,
-    usersAssignedUids => _usersAssignedUids,
+    usersAssignedUids => Kind.usersAssignedUids,
     missionEnded => Kind.missionEnded,
     trajectoryClosed => Kind.trajectoryClosed,
     decisionOnAction => Kind.airlockDecisionOnAction,
@@ -190,29 +188,29 @@ final class SenderTable {
 
   /// The table as it was read, which the `started` entry holds.
   final Uint8List bytes;
-  final Map<UserId, Set<Kind>> _kinds;
+  final Map<UserId, Set<SenderWritableKind>> _kinds;
 
   /// The kinds that attach.
-  final Set<Kind> attaching;
+  final Set<SenderWritableKind> attaching;
 
   final Map<UserId, _KindsRead> _reads;
 
   /// The one user every trajectory is assigned, as the `one-user:` line
   /// names it, when there is one. Kept as named, so the service looks it up
   /// the way it looks up an assignment's users.
-  final String? _oneUser;
+  final UserName? _oneUser;
 
   /// What each kind an `extends:` line names may follow.
-  final Map<Kind, _MayFollow> _mayFollow;
+  final Map<SenderWritableKind, _MayFollow> _mayFollow;
 
   /// The kinds a `once:` line names.
-  final Set<Kind> _once;
+  final Set<SenderWritableKind> _once;
 
   /// Each user a `driver:` line names, with its driver and unit.
   final Map<UserId, DriverUser> _driverOf;
 
   /// The kinds each driver's users may `get` on its trajectories.
-  final Map<DriverName, Set<Kind>> _driverReads;
+  final Map<DriverName, Set<SenderWritableKind>> _driverReads;
 
   static const _attachingLabel = 'attaching:';
   static const _readsLabel = 'reads:';
@@ -234,16 +232,18 @@ final class SenderTable {
     OwnershipKind.take ||
     OwnershipKind.driverVersionExpected => true,
     OwnershipKind.missionEnded || OwnershipKind.trajectoryClosed => false,
-    null => kind == Kind.outcomeOfProposedAction || writtenByService(kind),
+    null => kind == Kind.outcomeOfProposedAction || kind.writtenOnlyByService,
   };
 
-  /// Whether the service writes every entry of [kind] itself, on a chain no
-  /// sender may extend.
-  static bool writtenByService(Kind kind) =>
-      kind == Kind.started ||
-      OwnershipKind.of(kind) == OwnershipKind.usersAssignedUids ||
-      kind == ReadRecord.acceptedKind ||
-      kind == ReadRecord.refusedKind;
+  /// [word] as a kind a sender may write. Throws a [FormatException] naming
+  /// [line] when it is a kind only the service writes, or no kind.
+  static SenderWritableKind _writable(String word, int line) =>
+      Kind.parse(word) ??
+      (throw FormatException(
+        Kind.read(word) == null
+            ? 'line $line: $word is not a kind'
+            : 'line $line: only the service writes $word',
+      ));
 
   /// [bytes] as a table. Throws a [FormatException] naming the line when a
   /// line has no kinds, a kind is not one [Kind.parse] takes, an attaching
@@ -256,14 +256,14 @@ final class SenderTable {
     Uint8List bytes, {
     UserId? Function(String user) uidOf = _uidOfUser,
   }) {
-    final kinds = <UserId, Set<Kind>>{};
-    final attaching = <Kind>{};
+    final kinds = <UserId, Set<SenderWritableKind>>{};
+    final attaching = <SenderWritableKind>{};
     final reads = <UserId, _KindsRead>{};
-    String? oneUser;
-    final mayFollow = <Kind, _MayFollow>{};
-    final once = <Kind>{};
+    UserName? oneUser;
+    final mayFollow = <SenderWritableKind, _MayFollow>{};
+    final once = <SenderWritableKind>{};
     final driverOf = <UserId, DriverUser>{};
-    final driverReads = <DriverName, Set<Kind>>{};
+    final driverReads = <DriverName, Set<SenderWritableKind>>{};
     final driverReadsLine = <DriverName, int>{};
     final lines = utf8.decode(bytes).split('\n');
     for (var n = 0; n < lines.length; n++) {
@@ -278,11 +278,8 @@ final class SenderTable {
       }
       if (words.first == _attachingLabel) {
         for (final word in words.skip(1)) {
-          final kind = Kind.parse(word);
-          if (kind == null ||
-              OwnershipKind.of(kind) != null ||
-              kind == ReadRecord.acceptedKind ||
-              kind == ReadRecord.refusedKind) {
+          final kind = _writable(word, n + 1);
+          if (OwnershipKind.of(kind) != null) {
             throw FormatException('line ${n + 1}: $word cannot attach');
           }
           attaching.add(kind);
@@ -310,14 +307,12 @@ final class SenderTable {
         if (uidOf(words[1]) == null) {
           throw FormatException('line ${n + 1}: no user ${words[1]}');
         }
-        oneUser = words[1];
+        // A line split on whitespace, so the word is one word.
+        oneUser = UserName.parse(words[1]);
         continue;
       }
       if (words.first == _extendsLabel) {
-        final kind = Kind.parse(words[1]);
-        if (kind == null) {
-          throw FormatException('line ${n + 1}: ${words[1]} is not a kind');
-        }
+        final kind = _writable(words[1], n + 1);
         if (_placedByService(kind)) {
           throw FormatException('line ${n + 1}: ${words[1]} cannot be listed');
         }
@@ -392,10 +387,7 @@ final class SenderTable {
           throw FormatException('line ${n + 1}: $driver reads no kinds');
         }
         for (final word in words.skip(2)) {
-          final kind = Kind.parse(word);
-          if (kind == null) {
-            throw FormatException('line ${n + 1}: $word is not a kind');
-          }
+          final kind = _writable(word, n + 1);
           // A decision chain is read by the driver it names, never by
           // trajectory, so no line may widen it to another driver's. An
           // ownership kind's entries are on no trajectory's chain, so a
@@ -410,10 +402,7 @@ final class SenderTable {
       }
       if (words.first == _onceLabel) {
         for (final word in words.skip(1)) {
-          final kind = Kind.parse(word);
-          if (kind == null) {
-            throw FormatException('line ${n + 1}: $word is not a kind');
-          }
+          final kind = _writable(word, n + 1);
           if (_placedByService(kind)) {
             throw FormatException('line ${n + 1}: $word cannot be listed');
           }
@@ -426,16 +415,7 @@ final class SenderTable {
         throw FormatException('line ${n + 1}: no user ${words.first}');
       }
       for (final word in words.skip(1)) {
-        final kind = Kind.parse(word);
-        if (kind == null) {
-          throw FormatException('line ${n + 1}: $word is not a kind');
-        }
-        if (OwnershipKind.of(kind) == OwnershipKind.usersAssignedUids ||
-            kind == ReadRecord.acceptedKind ||
-            kind == ReadRecord.refusedKind) {
-          throw FormatException('line ${n + 1}: only the service writes $word');
-        }
-        (kinds[user] ??= {}).add(kind);
+        (kinds[user] ??= {}).add(_writable(word, n + 1));
       }
     }
     final drivers = {for (final u in driverOf.values) u.driver};
@@ -467,7 +447,7 @@ final class SenderTable {
   /// it, read back without looking any user up: what attached when an entry
   /// was added is what the table in force then said. Never throws: a kind
   /// it cannot read attaches nothing.
-  static Set<Kind> attachingIn(Uint8List bytes) => {
+  static Set<SenderWritableKind> attachingIn(Uint8List bytes) => {
     for (final line in utf8.decode(bytes, allowMalformed: true).split('\n'))
       if (line.trim().split(RegExp(r'\s+')) case [
         _attachingLabel,
@@ -688,7 +668,7 @@ final class LogbookService {
   final _closedTrajectories = <_TrajectoryId>{};
 
   /// The kinds that attach, as the last `started` entry's table says.
-  var _attaching = <Kind>{};
+  var _attaching = <SenderWritableKind>{};
 
   /// Each decided entry's decision.
   final _decisionOn = <ObjectId, ObjectId>{};
@@ -718,7 +698,7 @@ final class LogbookService {
   final _liveProcess = <UserId, DriverProcess>{};
 
   /// Users looked up since the chains were last read back.
-  final _uids = <String, UserId?>{};
+  final _uids = <UserName, UserId?>{};
 
   /// The read socket's server, when there is one.
   ReadSocket? _reads;
@@ -1103,7 +1083,7 @@ final class LogbookService {
       _advanceTake(entry, previous, ownership, body);
     }
     if (_close(kind, body)) return;
-    if (header.previous == null && SenderTable.writtenByService(kind)) {
+    if (header.previous == null && kind.writtenOnlyByService) {
       _ownerOf[entry] = const _ServiceChain();
     }
     if (kind == Kind.started) {
@@ -1652,23 +1632,20 @@ final class LogbookService {
     if (_endedMissions.contains(a.mission)) {
       return RefusedMissionEnded(a.mission.asObjectId);
     }
-    // Every name below is one word: _UsersAssigned.parse matched each
-    // against _user, and the sender table splits its lines on spaces. So
-    // each refusal's `named` is never null.
     final loopUser = _uid(a.loopUser);
-    if (loopUser == null) return RefusedNoUser.named(a.loopUser)!;
+    if (loopUser == null) return RefusedNoUser(a.loopUser);
     final suit = _uid(a.suit);
-    if (suit == null) return RefusedNoUser.named(a.suit)!;
+    if (suit == null) return RefusedNoUser(a.suit);
     // The line's user, looked up as the assignment's are, so both sides of
     // the comparison come from one lookup.
     final oneName = _senders._oneUser;
     final one = oneName == null ? null : _uid(oneName);
-    if (oneName != null && one == null) return RefusedNoUser.named(oneName)!;
+    if (oneName != null && one == null) return RefusedNoUser(oneName);
     if (one != null) {
-      if (loopUser != one) return RefusedNotOneUser.named(a.loopUser)!;
-      if (suit != one) return RefusedNotOneUser.named(a.suit)!;
+      if (loopUser != one) return RefusedNotOneUser(a.loopUser);
+      if (suit != one) return RefusedNotOneUser(a.suit);
     } else if (loopUser == suit) {
-      return RefusedInUse.named(a.suit)!;
+      return RefusedInUse(a.suit);
     }
     for (final open in _trajectories.values) {
       if (_endedMissions.contains(open.mission) ||
@@ -1680,13 +1657,14 @@ final class LogbookService {
       // users to itself.
       if (one != null && open.loopUser == one && open.suit == one) continue;
       final inUse = {open.loopUser, open.suit};
-      if (inUse.contains(loopUser)) return RefusedInUse.named(a.loopUser)!;
-      if (inUse.contains(suit)) return RefusedInUse.named(a.suit)!;
+      if (inUse.contains(loopUser)) return RefusedInUse(a.loopUser);
+      if (inUse.contains(suit)) return RefusedInUse(a.suit);
     }
     return null;
   }
 
-  UserId? _uid(String user) => _uids.putIfAbsent(user, () => _uidOf(user));
+  UserId? _uid(UserName user) =>
+      _uids.putIfAbsent(user, () => _uidOf(user.wire));
 
   bool _isTip(ObjectId entry) => switch (_chainOf[entry]) {
     final start? => _tipOf[start] == entry,
@@ -1764,8 +1742,7 @@ final class LogbookService {
         return RefusedKindForUnreadUser(kind, '$why');
     }
     if (!_senders.allows(user, kind)) {
-      // A UserId is within uid_t's 32 bits, so forUid is never null.
-      return RefusedKindForUser.forUid(kind, user.number)!;
+      return RefusedKindForUser(kind, user);
     }
     final entry = ObjectId.of(request);
     if (_holes.contains(entry)) return _heal(request, entry);
@@ -2196,7 +2173,7 @@ final class _Trajectory {
   final ObjectId assignment;
 
   /// Its two users as that entry names them.
-  final ({String loopUser, String suit}) names;
+  final ({UserName loopUser, UserName suit}) names;
 
   /// Its two users' uids: as its `users-assigned-uids` records them once
   /// [uidsRecorded], or else as they were last looked up.
@@ -2324,8 +2301,8 @@ final class _UsersAssigned {
 
   final _TrajectoryId trajectory;
   final _MissionId mission;
-  final String loopUser;
-  final String suit;
+  final UserName loopUser;
+  final UserName suit;
 
   /// A user's name or uid, never one `id` could read as an option.
   static final _user = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9._-]*$');
@@ -2345,8 +2322,10 @@ final class _UsersAssigned {
       return switch ((
         _TrajectoryId.parse(trajectory),
         _MissionId.parse(mission),
+        UserName.parse(loopUser),
+        UserName.parse(suit),
       )) {
-        (final t?, final m?) => _UsersAssigned(t, m, loopUser, suit),
+        (final t?, final m?, final l?, final s?) => _UsersAssigned(t, m, l, s),
         _ => null,
       };
     }

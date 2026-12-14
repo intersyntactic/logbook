@@ -29,7 +29,12 @@ import 'package:is_driver_version_check/is_driver_version_check.dart'
     show DriverVersion, DriverVersionExpectedBody;
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_format/is_logbook_format.dart'
-    show DriverName, Kind, RefusalWithoutDetail, RefusedWithoutDetail;
+    show
+        DriverName,
+        Kind,
+        RefusalWithoutDetail,
+        RefusedWithoutDetail,
+        SenderWritableKind;
 
 const _options = {'read-socket', 'write-socket', 'driver', 'version'};
 
@@ -128,7 +133,7 @@ final class OtherVersionsKeptGettingIn extends VersionExpectedOutcome {
 Future<VersionExpectedOutcome> appendDriverVersionExpected({
   required Stream<Subscribed> Function(Set<Kind> kinds) subscribe,
   required Future<WriteResult> Function(
-    Kind kind,
+    SenderWritableKind kind,
     List<int> body, {
     ObjectId? previous,
   })

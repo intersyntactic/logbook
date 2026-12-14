@@ -2196,8 +2196,13 @@ void main() {
         expect(record(count(), 'read-refused')['count'], 1);
       });
 
-      test('no sender may send a read record', () {
-        for (final kind in ['read-accepted', 'read-refused']) {
+      test('no sender may send a kind only the service writes', () {
+        for (final kind in [
+          'started',
+          'users-assigned-uids',
+          'read-accepted',
+          'read-refused',
+        ]) {
           expect(
             () => SenderTable.parse(
               bytesOf('5001 $kind\n'),
