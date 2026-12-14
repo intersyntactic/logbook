@@ -48,7 +48,12 @@ void main() {
 
   Future<VersionExpectedOutcome> append(
     DriverVersionExpectedBody expected, {
-    Future<WriteResult> Function(Kind, List<int>, {ObjectId? previous})? send,
+    Future<WriteResult> Function(
+      SenderWritableKind,
+      List<int>, {
+      ObjectId? previous,
+    })?
+    send,
   }) => appendDriverVersionExpected(
     subscribe: (kinds) => reader.subscribe(kinds: kinds),
     send: send ?? writer.write,

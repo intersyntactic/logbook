@@ -165,26 +165,26 @@ packages:
     dependency: "direct main"
     description:
       name: is_driver_version_check
-      sha256: abffe91cd78a583b35209db81d19b8b13db820a9c56ff8c9ce2d33ce5dcece70
+      sha256: afb9b6983850ba1ae9e6fc06950e2c4f51728d384023f09db853d756631e923f
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.0"
+    version: "0.8.0"
   is_logbook_client:
     dependency: "direct main"
     description:
       name: is_logbook_client
-      sha256: a203f11561e585be217a0113be85f0f149d5f2792c57d8e81bce98d0f0a42536
+      sha256: "10fe1c8541e8ffe891bd6a1aba27ace8689716f8849056c216b39d99db69b928"
       url: "https://pub.dev"
     source: hosted
-    version: "0.13.0"
+    version: "0.14.0"
   is_logbook_format:
     dependency: "direct main"
     description:
       name: is_logbook_format
-      sha256: b1c1f3b4affea130e6f6bc32cbdda7369c448a240033178958a4e61d390d24c2
+      sha256: "691865005bc144240f59be07ee79bf74b7d52d8a4a86951ca67881c4597f332f"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.0"
+    version: "0.9.0"
   is_shapes:
     dependency: transitive
     description:
@@ -197,10 +197,10 @@ packages:
     dependency: "direct main"
     description:
       name: is_unix_socket_user_check
-      sha256: "898ad4fccd0ef6ae3249adae704305612426b3a8cd660ad48c3a976640ac9bf8"
+      sha256: a4ac315358367ab3391bdbd608bc7e6eb089a42bd92d137948012ae5d7eec65c
       url: "https://pub.dev"
     source: hosted
-    version: "0.2.1"
+    version: "0.3.0"
   lints:
     dependency: "direct dev"
     description:

@@ -19,6 +19,15 @@
   the define, and a source script with no extension, such as a shebang
   tool, still measures. Every build takes the define and without it
   doesn't open; a kernel build already did.
+- **Breaking: on is_logbook_format ^0.9.0, is_logbook_client ^0.14.0,
+  is_driver_version_check ^0.8.0 and is_unix_socket_user_check ^0.3.0.**
+  A kind only the service writes (`started`, `users-assigned-uids`,
+  `read-accepted`, `read-refused`) is now a different type from a kind a
+  sender may write, so the sender table's granted kinds and
+  `appendDriverVersionExpected`'s `send` take a `SenderWritableKind`, and a
+  table naming one of the four says `only the service writes <kind>`.
+  `UserId` comes from is_logbook_format, and the users an assignment and
+  a `one-user:` line name are held as a `UserName`.
 
 ## 0.13.0
 

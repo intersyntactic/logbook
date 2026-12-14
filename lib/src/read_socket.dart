@@ -354,10 +354,8 @@ final class Unknown extends ReadRefusal {
 sealed class ReadRecord {
   const ReadRecord();
 
-  /// The kinds of entry read records are. No sender may send either.
-  static final acceptedKind = Kind.parse('read-accepted')!;
-  static final refusedKind = Kind.parse('read-refused')!;
-
+  /// The kind of entry this record is, [Kind.readAccepted] or
+  /// [Kind.readRefused]; no sender may send either.
   Kind get kind;
 
   /// The record's fields, which the service writes as a JSON object.
@@ -375,7 +373,7 @@ final class ReadAccepted extends ReadRecord {
   final int count;
 
   @override
-  Kind get kind => ReadRecord.acceptedKind;
+  Kind get kind => Kind.readAccepted;
 
   @override
   Map<String, Object?> get fields => {
@@ -399,7 +397,7 @@ final class ReadRefused extends ReadRecord {
   final int count;
 
   @override
-  Kind get kind => ReadRecord.refusedKind;
+  Kind get kind => Kind.readRefused;
 
   @override
   Map<String, Object?> get fields => {
