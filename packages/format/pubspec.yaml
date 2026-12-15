@@ -4,7 +4,9 @@ description: >-
   that chains entries, the kind an entry's bytes start with, and the line
   the write socket answers with. No writer, no service, no socket code.
 version: 0.9.0
-repository: https://github.com/intersyntactic/logbook_format
+repository: https://github.com/intersyntactic/logbook/tree/main/packages/format
+
+resolution: workspace
 
 environment:
   sdk: ^3.13.0

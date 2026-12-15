@@ -3,7 +3,9 @@ description: >-
   An add-only logbook of bytes: each entry chained to the one before it,
   naming the bytes and the hash of the code that wrote it.
 version: 0.15.0
-repository: https://github.com/intersyntactic/logbook
+repository: https://github.com/intersyntactic/logbook/tree/main/packages/service
+
+resolution: workspace
 
 environment:
   sdk: ^3.13.0
