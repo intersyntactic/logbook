@@ -119,36 +119,24 @@ void main() {
     });
   }
 
-  group('a build', () {
+  group('a compiled build', () {
     late Directory build;
     late String define;
 
-    /// test/open_compiled.dart compiled by `dart compile <format>` with
-    /// [args] into [into], or [build], as [file] or `<name>.<format>`, run
-    /// on [dir]. A jit snapshot's training run, from source, opens a logbook
-    /// of its own beside the build.
-    String runBuilt(
-      String format,
-      List<String> args,
-      String name, {
-      Directory? into,
-      String? file,
-    }) {
-      final out = '${(into ?? build).path}/${file ?? '$name.$format'}';
+    /// test/open_compiled.dart compiled with [args] into [into], or [build],
+    /// run on [dir].
+    String runCompiled(List<String> args, String name, {Directory? into}) {
+      final exe = '${(into ?? build).path}/$name';
       final c = Process.runSync('dart', [
         'compile',
-        format,
+        'exe',
         ...args,
-        '-o',
-        out,
         'test/open_compiled.dart',
-        if (format == 'jit-snapshot')
-          (Directory('$out.training')..createSync()).path,
+        '-o',
+        exe,
       ]);
       expect(c.exitCode, 0, reason: '${c.stdout}${c.stderr}');
-      final r = format == 'exe'
-          ? Process.runSync(out, [dir.path])
-          : Process.runSync('dart', [out, dir.path]);
+      final r = Process.runSync(exe, [dir.path]);
       expect(r.exitCode, 0, reason: r.stderr as String);
       return (r.stdout as String).trim();
     }
@@ -165,9 +153,18 @@ void main() {
       expect(define, '-Dis_logbook.code=${Logbook.ownHash()!.hex}');
     });
 
+    test('given the define, opens and names this code', () {
+      expect(runCompiled([define], 'with'), Logbook.ownHash()!.hex);
+      expect(logbook.check(), isA<Intact>());
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('without it, does not open', () {
+      expect(runCompiled([], 'without'), 'null');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
     /// A folder in [build] whose `.dart_tool/package_config.json` is this
-    /// package's, with `is_logbook`'s root replaced by [root]. A build in it
-    /// resolves packages through that file.
+    /// package's, with `is_logbook`'s root replaced by [root]. A compiled
+    /// build in it resolves packages through that file.
     Directory placedUnder(String name, String root) {
       final placed = Directory('${build.path}/$name')
         ..createSync(recursive: true);
@@ -184,116 +181,15 @@ void main() {
       return placed;
     }
 
-    for (final format in ['exe', 'jit-snapshot', 'kernel']) {
-      group('by $format', () {
-        test('given the define, opens and names this code', () {
-          expect(runBuilt(format, [define], 'with'), Logbook.ownHash()!.hex);
-          expect(logbook.check(), isA<Intact>());
-        }, timeout: const Timeout(Duration(minutes: 2)));
-
-        test('without it, does not open', () {
-          expect(runBuilt(format, [], 'without'), 'null');
-        }, timeout: const Timeout(Duration(minutes: 2)));
-
-        test('given the define, opens where the package source is gone', () {
-          final gone = placedUnder('gone-$format', '${build.uri}missing/');
-          expect(
-            runBuilt(format, [define], 'with', into: gone),
-            Logbook.ownHash()!.hex,
-          );
-        }, timeout: const Timeout(Duration(minutes: 2)));
-
-        test('without it, does not open even beside the package source', () {
-          final beside = placedUnder(
-            'beside-$format',
-            Directory.current.uri.toString(),
-          );
-          expect(runBuilt(format, [], 'without', into: beside), 'null');
-        }, timeout: const Timeout(Duration(minutes: 2)));
-      });
-    }
-
-    test('a jit snapshot named .dart, without the define, does not open '
-        'beside the package source', () {
-      final beside = placedUnder(
-        'beside-named-dart',
-        Directory.current.uri.toString(),
-      );
-      expect(
-        runBuilt('jit-snapshot', [], 'snap', into: beside, file: 'snap.dart'),
-        'null',
-      );
+    test('given the define, opens where the package source is gone', () {
+      final gone = placedUnder('gone', '${build.uri}missing/');
+      expect(runCompiled([define], 'with', into: gone), Logbook.ownHash()!.hex);
     }, timeout: const Timeout(Duration(minutes: 2)));
 
-    test('a kernel list, without the define, does not open beside the '
-        'package source', () {
-      final beside = placedUnder(
-        'beside-kernel-list',
-        Directory.current.uri.toString(),
-      );
-      final dill = '${beside.path}/open_compiled.dill';
-      final c = Process.runSync('dart', [
-        '--snapshot-kind=kernel',
-        '--snapshot=$dill',
-        'test/open_compiled.dart',
-      ]);
-      expect(c.exitCode, 0, reason: '${c.stdout}${c.stderr}');
-      final list = File('${beside.path}/open_compiled.list')
-        ..writeAsStringSync('#@dill\n$dill\n');
-      final r = Process.runSync('dart', [list.path, dir.path]);
-      expect(r.exitCode, 0, reason: r.stderr as String);
-      expect((r.stdout as String).trim(), 'null');
+    test('without it, does not open even beside the package source', () {
+      final beside = placedUnder('beside', Directory.current.uri.toString());
+      expect(runCompiled([], 'without', into: beside), 'null');
     }, timeout: const Timeout(Duration(minutes: 2)));
-
-    test('from source with no .dart extension, measures', () {
-      final beside = placedUnder(
-        'beside-no-extension',
-        Directory.current.uri.toString(),
-      );
-      final script = File('test/open_compiled.dart')
-          .copySync('${beside.path}/open_compiled');
-      final r = Process.runSync('dart', [script.path, dir.path]);
-      expect(r.exitCode, 0, reason: r.stderr as String);
-      expect((r.stdout as String).trim(), Logbook.ownHash()!.hex);
-    }, timeout: const Timeout(Duration(minutes: 1)));
-
-    test('from source whose script is gone, does not open, given a define '
-        'or not', () {
-      final beside = placedUnder(
-        'beside-deleted-script',
-        Directory.current.uri.toString(),
-      );
-      final other = ObjectId.of(bytesOf('other code')).hex;
-      for (final args in [
-        <String>[],
-        ['-Dis_logbook.code=$other'],
-      ]) {
-        final script = File('test/open_after_deleting_itself.dart')
-            .copySync('${beside.path}/open_after_deleting_itself.dart');
-        final r = Process.runSync('dart', [...args, script.path, dir.path]);
-        expect(r.exitCode, 0, reason: '$args ${r.stderr}');
-        expect((r.stdout as String).trim(), 'null', reason: '$args');
-        expect(script.existsSync(), isFalse, reason: '$args');
-      }
-    }, timeout: const Timeout(Duration(minutes: 1)));
-
-    test('from source, still opens after its script is gone if it opened '
-        'before', () {
-      final beside = placedUnder(
-        'beside-deleted-script',
-        Directory.current.uri.toString(),
-      );
-      final script = File('test/open_after_deleting_itself.dart')
-          .copySync('${beside.path}/open_after_deleting_itself.dart');
-      final r = Process.runSync('dart', [
-        script.path,
-        dir.path,
-        'opened-first',
-      ]);
-      expect(r.exitCode, 0, reason: '${r.stderr}');
-      expect((r.stdout as String).trim(), Logbook.ownHash()!.hex);
-      expect(script.existsSync(), isFalse);
-    }, timeout: const Timeout(Duration(minutes: 1)));
 
     test('from source, refuses a define that is not this code', () {
       final other = ObjectId.of(bytesOf('other code')).hex;

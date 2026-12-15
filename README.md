@@ -105,10 +105,9 @@ exits, so check that line by eye. A program that embeds this package is
 covered only as far as these `lib/` folders: its own code could write any
 entry, stamped with this package's hash.
 
-Run from source, the logbook computes the same hash from that source the
-first time it opens in an isolate, and keeps it, so a logbook reopened
-after a checkout still names the code that is running; a build is given it
-when it's compiled (below). Add the hash you checked to `approved` beside the entries, one per line: the line
+Run from source, the logbook computes the same hash from its own source
+when it opens; a compiled build is given it when it's compiled (below). Add
+the hash you checked to `approved` beside the entries, one per line: the line
 `shasum` prints will do as it is, and anything after the hash on its line is
 yours, such as when you checked it. Every entry names the code that wrote it,
 so which entries came from code you checked is read from `approved` whenever
@@ -142,23 +141,11 @@ by the program itself:
     );
 
 A build (an exe, an AOT or jit snapshot, or a kernel file) gets the
-define's hash, or null without one. A run from source gets the hash as
-first measured in that isolate, and a define that doesn't match it throws.
-A run whose script can't be read when it first asks, such as one deleted
-before its first open, or whose script isn't a file, gets null: it can't
-tell which it is. A define that isn't a code hash throws whatever the
-run. Which one a run is comes
-from what its script holds, not its name: Dart source is UTF-8 and starts
-with none of the magics the VM runs files by. A snapshot or kernel file is
-never UTF-8, and a kernel list (`#@dill`) or bytecode file (`3CBD`) starts
-with its magic. `dart test` compiles tests to a kernel
-file unless its compiler is `source`, so a package whose tests open a
-logbook, or call `codeHash`, sets `compilers: [source]` in its
-`dart_test.yaml`.
-`measuredCodeHash` gives the measured hash alone, which is what a
-`code_hash` command prints.
-
-The logbook can be checked without this package too. From the logbook's
+define's hash, or null without one.A compiled build (`dart compile exe` or an AOT snapshot) gets the define's
+hash, or null without one. Any other run, `dart run`, `dart test` or a jit
+snapshot, measures the source its packages resolve to, and a define that
+doesn't match it throws. A define that isn't a code hash throws in either.
+ook can be checked without this package too. From the logbook's
 directory, in bash:
 
     if [ ! -f entries ]; then echo "no logbook here"
