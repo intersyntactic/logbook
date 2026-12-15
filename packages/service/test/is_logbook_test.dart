@@ -50,6 +50,10 @@ String bash(String script, Directory dir) {
   return r.stdout as String;
 }
 
+/// The folder holding the `.dart_tool` these tests resolve packages
+/// through: the workspace's root.
+final _pubRoot = File.fromUri(Isolate.packageConfigSync!).parent.parent;
+
 void main() {
   late Directory dir;
   late Logbook logbook;
@@ -92,7 +96,7 @@ void main() {
   });
 
   test("the code hash is what the README's command prints", () {
-    final printed = bash(readmeBlock('`dart pub get`:'), Directory.current);
+    final printed = bash(readmeBlock('`dart pub get`:'), _pubRoot);
     expect(Logbook.ownHash()!.hex, printed.substring(0, 64));
   });
 
@@ -114,7 +118,7 @@ void main() {
       final command = readmeBlock('`dart pub get`:');
       final without = command.replaceFirst(RegExp(' $package(?=[ ;])'), '');
       expect(without, isNot(command));
-      final printed = bash(without, Directory.current);
+      final printed = bash(without, _pubRoot);
       expect(Logbook.ownHash()!.hex, isNot(printed.substring(0, 64)));
     });
   }
@@ -162,14 +166,20 @@ void main() {
       expect(runCompiled([], 'without'), 'null');
     }, timeout: const Timeout(Duration(minutes: 2)));
 
-    /// A folder in [build] whose `.dart_tool/package_config.json` is this
-    /// package's, with `is_logbook`'s root replaced by [root]. A compiled
+    /// A folder in [build] whose `.dart_tool/package_config.json` is the
+    /// workspace's, each root made absolute and `is_logbook`'s replaced by
+    /// [root]. A compiled
     /// build in it resolves packages through that file.
     Directory placedUnder(String name, String root) {
       final placed = Directory('${build.path}/$name')
         ..createSync(recursive: true);
-      final config = File('.dart_tool/package_config.json')
+      final from = Isolate.packageConfigSync!;
+      final config = File.fromUri(from)
           .readAsStringSync()
+          .replaceAllMapped(
+            RegExp(r'"rootUri": "([^"]*)"'),
+            (m) => '"rootUri": "${from.resolve(m[1]!)}"',
+          )
           .replaceFirstMapped(
             RegExp(r'("name": "is_logbook",\s*"rootUri": )"[^"]*"'),
             (m) => '${m[1]}"$root"',

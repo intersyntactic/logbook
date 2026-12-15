@@ -1,0 +1,16 @@
+# The logbook service the client's tests run, as a program of its own:
+# test/logbook_service.dart starts it from here. Its is_logbook resolves apart
+# from the client, so the client needs no is_logbook, and the tests check the
+# wire between two programs that share no code.
+name: logbook_service_for_tests
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  is_logbook: 0.10.0
+
+# For the client's analysis_options.yaml, which this package's includes.
+dev_dependencies:
+  lints: ^6.1.0
