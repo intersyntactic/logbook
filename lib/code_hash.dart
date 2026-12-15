@@ -3,13 +3,12 @@
 /// can check it without running the program (the README's "Checking it").
 ///
 /// [codeHash] decides where the hash comes from. Run from source, it is
-/// measured, and a define given as well must match it. In any build, an
-/// exe, a jit snapshot or a kernel file, it is only the define: a build
-/// resolves packages through whatever `.dart_tool/package_config.json` sits
-/// above it now, not the source it was compiled from, so it never measures.
+/// measured, and a define given as well must match it. In a compiled build
+/// it is only the define: a compiled build resolves packages through
+/// whatever `.dart_tool/package_config.json` sits above it now, not the
+/// source it was compiled from, so it never measures.
 library;
 
-import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -55,93 +54,17 @@ final class CodeFolder {
 }
 
 /// True in an ahead-of-time build, such as `dart compile exe`.
-const _aheadOfTime = bool.fromEnvironment('dart.vm.product');
-
-/// How this program runs, as its script says.
-enum _Run {
-  /// From its source, the only run whose source on disk is the code
-  /// running.
-  fromSource,
-
-  /// A build: an exe, a jit snapshot, a kernel file or list, or bytecode.
-  build,
-
-  /// Not known: the script is not a file, or could not be read. A run from
-  /// source whose script was deleted after it started looks like this.
-  unknown,
-}
-
-/// How this program runs, read from its script the first time it is asked
-/// in this isolate and kept, so a script changed or deleted later, such as
-/// by a deploy or a checkout, does not change the answer. Unknown sticks:
-/// the script on disk later says less about what started than it did.
-final _Run _run = _readRun();
-
-/// How this program runs, as its script says now. From source when its
-/// script is Dart source, which is UTF-8 and starts with no file magic the
-/// VM runs by. A jit snapshot or kernel file is never UTF-8, and a kernel
-/// list (`#@dill`) or bytecode file (`3CBD`) starts with its magic, which
-/// no Dart source can. Decided by what the script holds, not its name, so
-/// a snapshot named `.dart` takes the define and a source script with no
-/// extension still measures. `dart test` runs a kernel file unless its
-/// compiler is `source`.
-_Run _readRun() {
-  if (_aheadOfTime) return _Run.build;
-  if (!Platform.script.isScheme('file')) return _Run.unknown;
-  final RandomAccessFile script;
-  try {
-    script = File.fromUri(Platform.script).openSync();
-  } on FileSystemException {
-    return _Run.unknown;
-  }
-  try {
-    final head = script.readSync(4096);
-    if (_textMagics.any((m) => _startsWith(head, m))) return _Run.build;
-    // Not the last chunk, so a character cut off at the end isn't refused.
-    utf8.decoder
-        .startChunkedConversion(
-          StringConversionSink.fromStringSink(StringBuffer()),
-        )
-        .addSlice(head, 0, head.length, false);
-    return _Run.fromSource;
-  } on FormatException {
-    return _Run.build;
-  } on FileSystemException {
-    return _Run.unknown;
-  } finally {
-    try {
-      script.closeSync();
-    } on FileSystemException {
-      // What the script holds was already read, or its read already failed.
-    }
-  }
-}
-
-/// The magics of the files the VM runs that are text: a kernel list and a
-/// bytecode file.
-final _textMagics = [ascii.encode('#@dill\n'), ascii.encode('3CBD')];
-
-bool _startsWith(List<int> bytes, List<int> prefix) {
-  if (bytes.length < prefix.length) return false;
-  for (var i = 0; i < prefix.length; i++) {
-    if (bytes[i] != prefix[i]) return false;
-  }
-  return true;
-}
+const _compiled = bool.fromEnvironment('dart.vm.product');
 
 /// The code hash of [folders] that a program names itself by. [built] is
 /// the value of the define named [define], read by the caller as
 /// `const String.fromEnvironment(define)`, since only the program being
 /// compiled can read its defines.
 ///
-/// In a build (an exe, a jit snapshot or a kernel file): the define's hash,
-/// or null without one. Run from source: the [measuredCodeHash] as it was
-/// the first time this isolate measured [folders], so a later call names
-/// the code that started, not a checkout made since; null when it cannot be
-/// measured. An isolate started with `Isolate.spawn` measures again. Null
-/// when the script cannot be read, or is not a file, to tell which.
-/// Throws a [StateError] when the define is not a code hash, whatever the
-/// run, or, run from source, is not the measured one.
+/// In a compiled build: the define's hash, or null without one. Run from
+/// source: the [measuredCodeHash], or null when it cannot be measured.
+/// Throws a [StateError] when the define is not a code hash, or, run from
+/// source, is not the measured one.
 FileSetId? codeHash({
   required List<CodeFolder> folders,
   required String define,
@@ -151,15 +74,8 @@ FileSetId? codeHash({
   if (built.isNotEmpty && given == null) {
     throw StateError('built with -D$define=$built, which is not a code hash.');
   }
-  switch (_run) {
-    case _Run.unknown:
-      return null;
-    case _Run.build:
-      return given;
-    case _Run.fromSource:
-      break;
-  }
-  final measured = _measuredOnce(folders);
+  if (_compiled) return given;
+  final measured = measuredCodeHash(folders);
   if (given != null && measured != null && given != measured) {
     throw StateError(
       'built with -D$define=$built, but this code hashes to '
@@ -172,8 +88,7 @@ FileSetId? codeHash({
 /// The hash of the `.dart` files in [folders] on disk now. Null when it
 /// cannot be computed the way `find` and `shasum` would: a package or
 /// folder is not on disk, a file cannot be read, a folder holds a link,
-/// which they would walk
-/// differently, or a file's name is one `shasum` would print differently
+/// which they would walk differently, or a file's name is one `shasum` would print differently
 /// from how it is written ([ListedPath.parse]).
 FileSetId? measuredCodeHash(List<CodeFolder> folders) {
   final files = <ListedPath, ObjectId>{};
@@ -212,18 +127,4 @@ bool _listFolder(CodeFolder folder, Map<ListedPath, ObjectId> files) {
     }
   }
   return true;
-}
-
-/// Each list of folders' first measured hash in this isolate, by its
-/// folders' prefixes joined with newlines.
-final _measured = <String, FileSetId>{};
-
-/// [measuredCodeHash] of [folders], measured only until it first succeeds
-/// in this isolate.
-FileSetId? _measuredOnce(List<CodeFolder> folders) {
-  final key = [for (final f in folders) f.prefix].join('\n');
-  if (_measured[key] case final hash?) return hash;
-  final hash = measuredCodeHash(folders);
-  if (hash != null) _measured[key] = hash;
-  return hash;
 }

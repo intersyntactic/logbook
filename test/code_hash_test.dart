@@ -94,19 +94,6 @@ void main() {
       );
     });
 
-    test('names the code as it first measured it, not a checkout since', () {
-      final name = 'measure_once_$pid';
-      final folder = Directory(name)..createSync();
-      addTearDown(() => folder.deleteSync(recursive: true));
-      File('$name/a.dart').writeAsStringSync('// a\n');
-      final folders = [CodeFolder.under('is_logbook', name)];
-      final first = codeHash(folders: folders, define: 'x.code', built: '');
-      expect(first, isNotNull, reason: 'run from source, so it measures');
-      File('$name/b.dart').writeAsStringSync('// b\n');
-      expect(measuredCodeHash(folders), isNot(first));
-      expect(codeHash(folders: folders, define: 'x.code', built: ''), first);
-    });
-
     test('is null when a listed file cannot be read', () {
       final name = 'unreadable_$pid';
       final folder = Directory(name)..createSync();

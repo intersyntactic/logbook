@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.15.0
+
+- **A run names its code one of two ways.** A compiled build (an exe or
+  AOT snapshot) takes the define it was built with; every other run
+  measures the source its packages resolve to. 0.14.0's classification
+  of a run by what its script holds (jit snapshots, kernel files and
+  lists, bytecode, unreadable scripts) and its measure-once cache are
+  gone: the logbook runs as a compiled exe wherever it's deployed, so
+  none of them was reached outside development.
+- **A package's tests no longer need `compilers: [source]`.** `dart test`'s
+  kernel run measures the source again, as it did before 0.14.0. A
+  `dart_test.yaml` that sets it still works.
+- A `.dart` file that can't be read still makes `measuredCodeHash` null
+  rather than throwing.
+
 ## 0.14.0
 
 - **Breaking: a package's tests open a logbook only with `compilers:
