@@ -169,6 +169,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.8.0"
+  is_logbook_format:
+    dependency: transitive
+    description:
+      name: is_logbook_format
+      sha256: "691865005bc144240f59be07ee79bf74b7d52d8a4a86951ca67881c4597f332f"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.9.0"
   is_shapes:
     dependency: transitive
     description:

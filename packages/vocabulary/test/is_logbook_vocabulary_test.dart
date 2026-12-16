@@ -3,7 +3,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
-import 'package:is_logbook_format/is_logbook_format.dart';
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -84,7 +84,7 @@ void main() {
     test('every static in kind.dart reads back as itself, with its own '
         'writer', () async {
       final kindFile = await Isolate.resolvePackageUri(
-        Uri.parse('package:is_logbook_format/src/kind.dart'),
+        Uri.parse('package:is_logbook_vocabulary/src/kind.dart'),
       );
       final source = File.fromUri(kindFile!).readAsStringSync();
       final statics = RegExp(

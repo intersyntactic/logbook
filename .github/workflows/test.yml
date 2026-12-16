@@ -52,11 +52,11 @@ jobs:
       - run: dart test
       - run: dart pub publish --dry-run
 
-  format:
+  vocabulary:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: packages/format
+        working-directory: packages/vocabulary
     steps:
       - uses: actions/checkout@v7
       - uses: dart-lang/setup-dart@v1
