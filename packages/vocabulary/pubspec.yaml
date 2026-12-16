@@ -1,0 +1,20 @@
+name: is_logbook_vocabulary
+description: >-
+  The types every program uses to read and write an is_logbook: the 96-byte
+  entry, the hash that chains entries, the kind an entry's bytes start with,
+  and the line the write socket answers with. No writer, no service, no
+  socket code. Formerly is_logbook_format.
+version: 0.10.0
+repository: https://github.com/intersyntactic/logbook/tree/main/packages/vocabulary
+
+resolution: workspace
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  is_content_id: ^0.2.0
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.33.0

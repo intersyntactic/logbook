@@ -7,7 +7,7 @@ environment:
 workspace:
   - packages/service
   - packages/client
-  - packages/format
+  - packages/vocabulary
 
 dev_dependencies:
   lints: ^6.1.0

@@ -1,7 +1,11 @@
-# is_logbook_format
+# is_logbook_vocabulary
 
-The format an [is_logbook](https://pub.dev/packages/is_logbook) keeps and
-speaks, without the code that writes it:
+The types every program uses to read and write an
+[is_logbook](https://pub.dev/packages/is_logbook), without the code that
+writes it. Formerly `is_logbook_format`: version 0.10.0 is 0.9.0 under the
+new name, and moving to it is a change of name only (see the changelog).
+
+What it holds:
 
 - `LogbookEntry`: one 96-byte record of the `entries` file, three sha256
   names: the entry before it (`EntryHash`), the code that wrote it
@@ -30,7 +34,7 @@ names them depends on it and imports it.
 The logbook's writer and service (`is_logbook`) and every program that
 talks to that service through
 [is_logbook_client](https://pub.dev/packages/is_logbook_client). A
-program that reads or writes through the service needs the format and
+program that reads or writes through the service needs these types and
 nothing else, so depending on this package, not on `is_logbook`, gives it
 no way to open the logbook's directory and append past the service.
 

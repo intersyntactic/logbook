@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0
+
+- **Renamed from `is_logbook_format`.** The code is 0.9.0's. To move, in
+  your `pubspec.yaml` replace `is_logbook_format: ^0.9.0` with
+  `is_logbook_vocabulary: ^0.10.0`, and in your Dart files replace
+  `package:is_logbook_format/is_logbook_format.dart` with
+  `package:is_logbook_vocabulary/is_logbook_vocabulary.dart`. Its types
+  are not the same Dart types as is_logbook_format's, so a program and
+  every package it uses that passes them (`is_logbook_client`,
+  `is_unix_socket_user_check`, `is_driver_version_check`, `is_logbook`)
+  move together.
+
 ## 0.9.0
 
 Breaking.
