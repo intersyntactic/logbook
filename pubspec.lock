@@ -165,15 +165,7 @@ packages:
     dependency: transitive
     description:
       name: is_driver_version_check
-      sha256: afb9b6983850ba1ae9e6fc06950e2c4f51728d384023f09db853d756631e923f
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.8.0"
-  is_logbook_format:
-    dependency: transitive
-    description:
-      name: is_logbook_format
-      sha256: "691865005bc144240f59be07ee79bf74b7d52d8a4a86951ca67881c4597f332f"
+      sha256: ac8420c7d3f2fd0161df97737744f52f076c5312ca6a59560cc18b84d05d31bb
       url: "https://pub.dev"
     source: hosted
     version: "0.9.0"
@@ -189,10 +181,10 @@ packages:
     dependency: transitive
     description:
       name: is_unix_socket_user_check
-      sha256: a4ac315358367ab3391bdbd608bc7e6eb089a42bd92d137948012ae5d7eec65c
+      sha256: be2f0f42571aac03ff9bf2334ecef0341d3c80adf65c2c9e7740c09a2b2bb28a
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.0"
+    version: "0.4.0"
   lints:
     dependency: "direct dev"
     description:

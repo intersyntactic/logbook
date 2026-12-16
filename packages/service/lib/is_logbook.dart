@@ -40,12 +40,12 @@
 /// process read them.
 ///
 /// THE CODE HASH is the [FileSetId] of the `lib/` files of this package and
-/// of the `is_content_id`, `is_driver_version_check`, `is_logbook_format`
+/// of the `is_content_id`, `is_driver_version_check`, `is_logbook_vocabulary`
 /// and `is_unix_socket_user_check` it runs with, each path under its
 /// package's name: the sha256 of what `shasum -a 256` prints for them, so
 /// the person can compute it without running this code (the README's
 /// "Checking it" gives the command). `is_content_id` is in it because it
-/// makes every name the logbook writes, `is_logbook_format` because it lays
+/// makes every name the logbook writes, `is_logbook_vocabulary` because it lays
 /// out every entry's bytes, and `is_unix_socket_user_check` and
 /// `is_driver_version_check` because they decide who the service lets
 /// write: the user, and for a driver's user its unit, version and take. A
@@ -71,7 +71,7 @@
 /// out the same way,
 /// this package's `code_hash.dart`, which works out a code hash for any program
 /// ([codeHash], [CodeFolder]) and is exported for programs that name their
-/// own code the same way, and `is_logbook_format`, which holds the entry's bytes ([LogbookEntry],
+/// own code the same way, and `is_logbook_vocabulary`, which holds the entry's bytes ([LogbookEntry],
 /// [EntryHash]) and re-exports `is_content_id`, which holds the sha256 every
 /// name is made with, [ObjectId] and [FileSetId]. An import added here
 /// changes the hash like any other edit, so the person sees it.
@@ -89,7 +89,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
-import 'package:is_logbook_format/is_logbook_format.dart';
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 
 import 'code_hash.dart' as code_hash;
 import 'code_hash.dart' show CodeFolder, measuredCodeHash;
@@ -191,7 +191,7 @@ final class Logbook {
       'is_content_id',
       'is_driver_version_check',
       'is_logbook',
-      'is_logbook_format',
+      'is_logbook_vocabulary',
       'is_unix_socket_user_check',
     ])
       CodeFolder.lib(package),
@@ -329,7 +329,7 @@ final class Logbook {
   }
 
   /// The hash of this package's `lib/`, `is_content_id`'s,
-  /// `is_driver_version_check`'s, `is_logbook_format`'s and
+  /// `is_driver_version_check`'s, `is_logbook_vocabulary`'s and
   /// `is_unix_socket_user_check`'s, as the library
   /// comment computes it, from the source on disk now
   /// ([measuredCodeHash], which says when it is null).

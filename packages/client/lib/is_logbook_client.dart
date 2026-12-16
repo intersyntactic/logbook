@@ -37,7 +37,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
-import 'package:is_logbook_format/is_logbook_format.dart';
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:is_shapes/is_shapes.dart' show EntryId, TrajectoryId;
 
 // Private, so an EntryId is reached only from an id the logbook gave back,

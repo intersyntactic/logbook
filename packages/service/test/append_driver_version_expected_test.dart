@@ -6,7 +6,7 @@ import 'package:is_driver_version_check/is_driver_version_check.dart';
 import 'package:is_logbook/is_logbook.dart';
 import 'package:is_logbook/service.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_format/is_logbook_format.dart';
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:test/test.dart';
 
 import '../bin/append_driver_version_expected.dart';

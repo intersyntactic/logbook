@@ -86,13 +86,13 @@ relative directory is resolved when the logbook opens.
 
 The code hash is the sha256 of what `shasum -a 256` prints for the `lib/`
 files of this package and of the `is_content_id`, `is_driver_version_check`,
-`is_logbook_format` and `is_unix_socket_user_check` it runs with, each path under its package's
+`is_logbook_vocabulary` and `is_unix_socket_user_check` it runs with, each path under its package's
 name, so it can be checked without running any of its
 code. From the folder holding `.dart_tool` (this repo's root, which is a
 workspace, or the root of an app that uses the package), after
 `dart pub get`:
 
-    (cd .dart_tool && for p in is_content_id is_driver_version_check is_logbook is_logbook_format is_unix_socket_user_check; do
+    (cd .dart_tool && for p in is_content_id is_driver_version_check is_logbook is_logbook_vocabulary is_unix_socket_user_check; do
       r=$(sed -n "/\"name\": \"$p\"/{n;s|.*\"rootUri\": \"\(file://\)\{0,1\}\(.*\)\",|\2|p;}" package_config.json)
       (cd "$r/lib" && find . -type f -name '*.dart' -print0 | LC_ALL=C sort -z |
         xargs -0 shasum -a 256 | sed "s|  \./|  ./$p/|")
@@ -401,7 +401,7 @@ starts a fresh logbook: none of an older logbook's chains carry across.
   has `driver <name>` and `valid-until <ms>` lines, then a `reads <id>` line
   for each entry its driver may `get`, and a deny has none of them. Either
   way the head ends with an empty line, and what follows is the airlock's
-  own (is_logbook_format's `DecisionBody`). It joins that entry's
+  own (is_logbook_vocabulary's `DecisionBody`). It joins that entry's
   trajectory.
 - An `Allow` lists only entries on chains its own trajectory owns:
   `refused unknown <id>` for one the logbook doesn't hold, `refused hole
@@ -750,7 +750,7 @@ bits, not a POSIX ACL that lets others write.
 ## What it imports
 
 `dart:convert`, `dart:io`, `dart:isolate`, `dart:typed_data`,
-[`is_logbook_format`](https://pub.dev/packages/is_logbook_format), which
+[`is_logbook_vocabulary`](https://pub.dev/packages/is_logbook_vocabulary), which
 holds the entry's bytes (`LogbookEntry`, `EntryHash`) and `Kind`, and
 [`is_content_id`](https://pub.dev/packages/is_content_id), which holds
 `ObjectId`, `FileSetId` and the sha256 every name is made with. Their code
@@ -759,7 +759,7 @@ logbook re-exports neither: a program that names `ObjectId` or `Kind`
 depends on and imports the package that defines it.
 
 A program that only talks to the service should depend on
-`is_logbook_format` (or
+`is_logbook_vocabulary` (or
 [`is_logbook_client`](https://pub.dev/packages/is_logbook_client)), not on
 this package: depending on the writer lets it open the logbook's directory
 and append past the service.
