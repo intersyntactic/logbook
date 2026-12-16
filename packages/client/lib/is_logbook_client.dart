@@ -38,7 +38,7 @@ import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart' show ObjectId;
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
-import 'package:is_shapes/is_shapes.dart' show EntryId, TrajectoryId;
+import 'package:is_node_vocabulary/is_node_vocabulary.dart' show EntryId, TrajectoryId;
 
 // Private, so an EntryId is reached only from an id the logbook gave back,
 // never from bytes a caller hashed. Both are sha256 names, so hex parses.

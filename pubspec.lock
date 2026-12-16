@@ -45,10 +45,10 @@ packages:
     dependency: transitive
     description:
       name: checked_json
-      sha256: "67e14860731496f3498099b7b54789dd80959a917d85cb8dbd0f00b8d90a02d2"
+      sha256: "72f3d58ee4aaf2ebcbab963ddba6bc049f7488bb8011279117b4a6183694e72a"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.0"
+    version: "0.7.2"
   cli_config:
     dependency: transitive
     description:
@@ -169,14 +169,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.9.0"
-  is_shapes:
+  is_node_vocabulary:
     dependency: transitive
     description:
-      name: is_shapes
-      sha256: "398312b1bdd48a820a18358e87adc730769db27d0d88c9bca07bf92065ce6dd0"
+      name: is_node_vocabulary
+      sha256: "1b4dc782228a9224ba6cf8c6ce9ba8853cd49ace57f153b2a93c4a13ecc664d3"
       url: "https://pub.dev"
     source: hosted
-    version: "0.8.0"
+    version: "0.1.0"
   is_unix_socket_user_check:
     dependency: transitive
     description:

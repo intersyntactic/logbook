@@ -16,7 +16,7 @@ import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
         RefusedReadsNotOnTrajectory,
         RefusedWithoutDetail,
         SenderWritableKind;
-import 'package:is_shapes/is_shapes.dart' show TrajectoryId;
+import 'package:is_node_vocabulary/is_node_vocabulary.dart' show TrajectoryId;
 import 'package:test/test.dart';
 
 import 'logbook_service.dart';
