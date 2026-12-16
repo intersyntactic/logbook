@@ -2273,10 +2273,14 @@ final class _UsersAssignedUids {
 
   static _UsersAssignedUids? parse(Uint8List body) {
     final json = _json(body);
+    // The service runs only on the VM, where jsonDecode reads a whole number
+    // as an int, and it wrote these numbers itself.
     if (json
         case {
           'assignment': final String assignment,
+          // number-test-ok: VM only, numbers the service wrote.
           'loopUser': final int loopUser,
+          // number-test-ok: VM only, numbers the service wrote.
           'suit': final int suit,
         }
         when json.length == 3) {
