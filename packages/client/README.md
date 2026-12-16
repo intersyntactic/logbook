@@ -13,7 +13,7 @@ It re-exports nothing. Import each type it uses from the package that
 defines it, and name that package in your own pubspec: `Kind` from
 is_logbook_vocabulary, `ObjectId` from
 [is_content_id](https://pub.dev/packages/is_content_id), and `EntryId` and
-`TrajectoryId` from [is_shapes](https://pub.dev/packages/is_shapes).
+`TrajectoryId` from [is_node_vocabulary](https://pub.dev/packages/is_node_vocabulary).
 
 Its tests run is_logbook 0.10.0, the version `test/logbook_service` pins,
 as a program of its own: the client and the service share no code in them,
