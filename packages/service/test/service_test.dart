@@ -2590,8 +2590,8 @@ void main() {
       for (final bad in [
         'extends: users-assigned-to-trajectory -\n',
         'extends: users-assigned-uids -\n',
-        'extends: airlock-decision-on-action -\n',
-        'extends: outcome-of-proposed-action airlock-decision-on-action\n',
+        'extends: flight-director-decision-on-action -\n',
+        'extends: outcome-of-proposed-action flight-director-decision-on-action\n',
         'extends: read-accepted -\n',
         'extends: turn\n',
         'extends: turn not/a/kind\n',
@@ -2600,7 +2600,7 @@ void main() {
         'extends: turn started\n',
         'extends: turn users-assigned-to-trajectory\n',
         'extends: turn users-assigned-uids\n',
-        'extends: turn airlock-decision-on-action\n',
+        'extends: turn flight-director-decision-on-action\n',
         'extends: turn outcome-of-proposed-action\n',
         'extends: turn read-accepted\n',
         'extends: turn - read-refused\n',
@@ -2609,7 +2609,7 @@ void main() {
         'extends: turn driver-version-expected\n',
         'once: driver-version-expected\n',
         'once: users-assigned-to-trajectory\n',
-        'once: airlock-decision-on-action\n',
+        'once: flight-director-decision-on-action\n',
         'once: read-refused\n',
         'once: not/a/kind\n',
       ]) {
@@ -2703,10 +2703,10 @@ void main() {
   });
 
   group('dispatch through the logbook', () {
-    const loop = 5001, airlock = 5002, driver = 5003;
+    const loop = 5001, flightDirector = 5002, driver = 5003;
     const table =
         '$loop users-assigned-to-trajectory proposed turn reply-chunk\n'
-        '$airlock airlock-decision-on-action '
+        '$flightDirector flight-director-decision-on-action '
         'outcome-of-proposed-action mission-ended trajectory-closed\n'
         '$driver outcome-of-proposed-action\n'
         'attaching: reply-chunk\n';
@@ -2757,14 +2757,15 @@ void main() {
     }
 
     String allow(String on) =>
-        'airlock-decision-on-action\n-\n$on\ndriver web\n'
+        'flight-director-decision-on-action\n-\n$on\ndriver web\n'
         'valid-until 1764900000000\n\nallowed';
-    String deny(String on) => 'airlock-decision-on-action\n-\n$on\n\ndenied';
+    String deny(String on) =>
+        'flight-director-decision-on-action\n-\n$on\n\ndenied';
     String outcome(String after, String what) =>
         'outcome-of-proposed-action\n$after\n$what';
 
     Future<String> closeTrajectory(String id) => sendAs(
-      airlock,
+      flightDirector,
       'trajectory-closed\n-\n{"event":"${'e0' * 32}","by":"rules",'
       '"trajectory":"$id","mission":"$mission","reading":{}}',
     );
@@ -2776,12 +2777,12 @@ void main() {
 
     test('a decision attaches to its proposal, once', () async {
       final p = await propose();
-      final d = ok(await sendAs(airlock, allow(p)));
-      expect(await sendAs(airlock, deny(p)), 'refused decided-again $p');
-      expect(await sendAs(airlock, allow(p)), 'refused duplicate $d');
+      final d = ok(await sendAs(flightDirector, allow(p)));
+      expect(await sendAs(flightDirector, deny(p)), 'refused decided-again $p');
+      expect(await sendAs(flightDirector, allow(p)), 'refused duplicate $d');
       // A decision on the decision chain is a second decision on p.
       expect(
-        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$d\n')),
+        await sendAs(flightDirector, deny(p).replaceFirst('\n-\n', '\n$d\n')),
         'refused decided-again $p',
       );
     });
@@ -2789,10 +2790,13 @@ void main() {
     test('a decision on an entry of a decision chain is a second decision on '
         'its proposal', () async {
       final p = await propose();
-      final d = ok(await sendAs(airlock, allow(p)));
-      expect(await sendAs(airlock, deny(d)), 'refused decided-again $p');
-      final o = ok(await sendAs(airlock, outcome(d, 'nothing ran')));
-      expect(await sendAs(airlock, allow(o)), 'refused decided-again $p');
+      final d = ok(await sendAs(flightDirector, allow(p)));
+      expect(await sendAs(flightDirector, deny(d)), 'refused decided-again $p');
+      final o = ok(await sendAs(flightDirector, outcome(d, 'nothing ran')));
+      expect(
+        await sendAs(flightDirector, allow(o)),
+        'refused decided-again $p',
+      );
     });
 
     test('a decision stays registered when the bytes of its trajectory are '
@@ -2806,7 +2810,7 @@ void main() {
         ),
       );
       final p = ok(await sendAs(loop, 'proposed\n$assigned\nfetch a page'));
-      final d = ok(await sendAs(airlock, allow(p)));
+      final d = ok(await sendAs(flightDirector, allow(p)));
       for (final lost in [assigned, p]) {
         File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
             .deleteSync();
@@ -2817,7 +2821,7 @@ void main() {
           reason: 'lost $lost',
         );
         expect(
-          await sendAs(airlock, '${deny(p)} again'),
+          await sendAs(flightDirector, '${deny(p)} again'),
           'refused decided-again $p',
           reason: 'lost $lost',
         );
@@ -2831,15 +2835,18 @@ void main() {
 
     test('a lost decision still holds its proposal and its chain', () async {
       final p = await propose();
-      final d = ok(await sendAs(airlock, allow(p)));
+      final d = ok(await sendAs(flightDirector, allow(p)));
       lose(d);
       await restart();
-      expect(await sendAs(airlock, '${deny(p)} again'), 'refused hole $d');
+      expect(
+        await sendAs(flightDirector, '${deny(p)} again'),
+        'refused hole $d',
+      );
       expect(await sendAs(driver, outcome(d, 'ran it')), 'refused hole $d');
       // Naming it as previous waits on its bytes too: whether it was a
       // decision is in them.
       expect(
-        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$d\n')),
+        await sendAs(flightDirector, deny(p).replaceFirst('\n-\n', '\n$d\n')),
         'refused hole $d',
       );
     });
@@ -2866,7 +2873,7 @@ void main() {
         await sendAs(loop, 'reply-chunk\n-\n$r\nchunk on it'),
         'refused hole $assigned',
       );
-      expect(await sendAs(airlock, deny(r)), 'refused hole $assigned');
+      expect(await sendAs(flightDirector, deny(r)), 'refused hole $assigned');
     });
 
     test('a decision on an entry whose trajectory is lost waits for its '
@@ -2882,14 +2889,14 @@ void main() {
       final p = ok(await sendAs(loop, 'proposed\n$assigned\nfetch a page'));
       lose(assigned);
       await restart();
-      expect(await sendAs(airlock, allow(p)), 'refused hole $assigned');
+      expect(await sendAs(flightDirector, allow(p)), 'refused hole $assigned');
     });
 
     test(
       "a chain attached to a decision is its proposal's trajectory's",
       () async {
         final p = await propose();
-        final d = ok(await sendAs(airlock, allow(p)));
+        final d = ok(await sendAs(flightDirector, allow(p)));
         ok(await sendAs(loop, 'reply-chunk\n-\n$d\nchunk 1'));
         ok(await closeTrajectory(trajectory));
         expect(
@@ -2900,7 +2907,7 @@ void main() {
         service.logbook.add(bytesOf('no header'));
         final plain = ObjectId.of(bytesOf('no header')).hex;
         await restart();
-        final denied = ok(await sendAs(airlock, deny(plain)));
+        final denied = ok(await sendAs(flightDirector, deny(plain)));
         expect(
           await sendAs(loop, 'reply-chunk\n-\n$denied\nchunk'),
           'refused parent-unowned',
@@ -2919,7 +2926,7 @@ void main() {
         ),
       );
       final p = ok(await sendAs(loop, 'proposed\n$assigned\nfetch a page'));
-      final d = ok(await sendAs(airlock, allow(p)));
+      final d = ok(await sendAs(flightDirector, allow(p)));
       lose(assigned);
       await restart();
       expect(
@@ -2931,33 +2938,39 @@ void main() {
     test('a deny attaches to an entry of any kind', () async {
       final p = await propose();
       final turn = ok(await sendAs(loop, 'turn\n$p\nnot a proposal'));
-      ok(await sendAs(airlock, deny(turn)));
+      ok(await sendAs(flightDirector, deny(turn)));
       expect(
-        await sendAs(airlock, '${deny(turn)} again'),
+        await sendAs(flightDirector, '${deny(turn)} again'),
         'refused decided-again $turn',
       );
     });
 
     test('a decision is refused what an attached root is', () async {
       final unowned = ok(await sendAs(loop, 'turn\n-\nloose'));
-      expect(await sendAs(airlock, allow(unowned)), 'refused parent-unowned');
+      expect(
+        await sendAs(flightDirector, allow(unowned)),
+        'refused parent-unowned',
+      );
       // A deny dispatches nothing, so an entry no trajectory owns takes one.
-      ok(await sendAs(airlock, deny(unowned)));
+      ok(await sendAs(flightDirector, deny(unowned)));
       final unknown = 'c0' * 32;
-      expect(await sendAs(airlock, allow(unknown)), 'refused unknown $unknown');
+      expect(
+        await sendAs(flightDirector, allow(unknown)),
+        'refused unknown $unknown',
+      );
       for (final bad in [
-        'airlock-decision-on-action\n-\nno parent',
-        'airlock-decision-on-action\n-\n',
-        'airlock-decision-on-action\n-\n$unknown\ndriver web\nallowed',
-        'airlock-decision-on-action\n-\n$unknown\ndriver w b\nvalid-until 1\n',
-        'airlock-decision-on-action\n-\n$unknown\ndriver web\nvalid-until -1\n',
+        'flight-director-decision-on-action\n-\nno parent',
+        'flight-director-decision-on-action\n-\n',
+        'flight-director-decision-on-action\n-\n$unknown\ndriver web\nallowed',
+        'flight-director-decision-on-action\n-\n$unknown\ndriver w b\nvalid-until 1\n',
+        'flight-director-decision-on-action\n-\n$unknown\ndriver web\nvalid-until -1\n',
         // A head with no empty line after it.
-        'airlock-decision-on-action\n-\n$unknown\ndriver web\n'
+        'flight-director-decision-on-action\n-\n$unknown\ndriver web\n'
             'valid-until 1\nallowed',
-        'airlock-decision-on-action\n-\n$unknown\ndenied',
+        'flight-director-decision-on-action\n-\n$unknown\ndenied',
       ]) {
         expect(
-          await sendAs(airlock, bad),
+          await sendAs(flightDirector, bad),
           'refused decision-body',
           reason: bad,
         );
@@ -2968,7 +2981,7 @@ void main() {
       final p = await propose();
       final c = ok(await closeTrajectory('a9' * 32));
       expect(
-        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$c\n')),
+        await sendAs(flightDirector, deny(p).replaceFirst('\n-\n', '\n$c\n')),
         'refused decision-not-root',
       );
       // On the service's own chain too: the dispatch rule answers first.
@@ -2976,18 +2989,21 @@ void main() {
           .firstWhere((i) => object(i).startsWith('started\n'));
       final started = ObjectId.of(bytesOf(object(at))).hex;
       expect(
-        await sendAs(airlock, deny(p).replaceFirst('\n-\n', '\n$started\n')),
+        await sendAs(
+          flightDirector,
+          deny(p).replaceFirst('\n-\n', '\n$started\n'),
+        ),
         'refused decision-not-root',
       );
       expect(
-        await sendAs(airlock, outcome(started, 'ran it')),
+        await sendAs(flightDirector, outcome(started, 'ran it')),
         'refused outcome-not-root',
       );
     });
 
     test('an outcome is never a root, and extends only a decision', () async {
       expect(
-        await sendAs(airlock, outcome('-', 'root outcome')),
+        await sendAs(flightDirector, outcome('-', 'root outcome')),
         'refused outcome-not-root',
       );
       expect(
@@ -3001,7 +3017,7 @@ void main() {
         'refused outcome-not-root',
       );
       expect(
-        await sendAs(airlock, outcome(p, 'ran it')),
+        await sendAs(flightDirector, outcome(p, 'ran it')),
         'refused outcome-not-root',
       );
     });
@@ -3013,10 +3029,13 @@ void main() {
         service.logbook.add(bytesOf('no header'));
         final plain = ObjectId.of(bytesOf('no header')).hex;
         await restart();
-        expect(await sendAs(airlock, allow(plain)), 'refused parent-unowned');
-        ok(await sendAs(airlock, deny(plain)));
         expect(
-          await sendAs(airlock, '${deny(plain)} again'),
+          await sendAs(flightDirector, allow(plain)),
+          'refused parent-unowned',
+        );
+        ok(await sendAs(flightDirector, deny(plain)));
+        expect(
+          await sendAs(flightDirector, '${deny(plain)} again'),
           'refused decided-again $plain',
         );
       },
@@ -3024,24 +3043,24 @@ void main() {
 
     test('only a user that may send decisions extends a decision', () async {
       final p = await propose();
-      final d = ok(await sendAs(airlock, allow(p)));
+      final d = ok(await sendAs(flightDirector, allow(p)));
       expect(await sendAs(driver, outcome(d, 'ran it')), 'refused not-owner');
-      ok(await sendAs(airlock, outcome(d, 'nothing ran: expired')));
+      ok(await sendAs(flightDirector, outcome(d, 'nothing ran: expired')));
     });
 
-    test('close refuses an Allow, but not a deny or the airlock\'s '
+    test('close refuses an Allow, but not a deny or the flight director\'s '
         'ending', () async {
       final p1 = await propose();
-      final d = ok(await sendAs(airlock, allow(p1)));
+      final d = ok(await sendAs(flightDirector, allow(p1)));
       final p2 = ok(await sendAs(loop, 'proposed\n$p1\nanother'));
       final p3 = ok(await sendAs(loop, 'proposed\n$p2\na third'));
       ok(await closeTrajectory(trajectory));
       expect(
-        await sendAs(airlock, allow(p2)),
+        await sendAs(flightDirector, allow(p2)),
         'refused trajectory-closed $trajectory',
       );
-      ok(await sendAs(airlock, deny(p3)));
-      ok(await sendAs(airlock, outcome(d, 'nothing ran: closed')));
+      ok(await sendAs(flightDirector, deny(p3)));
+      ok(await sendAs(flightDirector, outcome(d, 'nothing ran: closed')));
     });
 
     test('a decision is refused while a hole may be one on its '
@@ -3051,35 +3070,41 @@ void main() {
       File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
           .deleteSync();
       await restart();
-      expect(await sendAs(airlock, deny(p)), 'refused hole $lost');
+      expect(await sendAs(flightDirector, deny(p)), 'refused hole $lost');
       // Before any final word: on a loose entry too.
       final loose = ok(await sendAs(loop, 'turn\n-\nloose'));
       final early = ok(await sendAs(loop, 'turn\n-\nearly'));
       final lostAfter = ok(await sendAs(loop, 'turn\n-\nlost after'));
       lose(lostAfter);
       await restart();
-      expect(await sendAs(airlock, allow(loose)), 'refused hole $lostAfter');
-      expect(await sendAs(airlock, deny(early)), 'refused hole $lostAfter');
+      expect(
+        await sendAs(flightDirector, allow(loose)),
+        'refused hole $lostAfter',
+      );
+      expect(
+        await sendAs(flightDirector, deny(early)),
+        'refused hole $lostAfter',
+      );
     });
 
     test('a restart refuses exactly what the live service did', () async {
       final p = await propose();
-      final d = ok(await sendAs(airlock, allow(p)));
+      final d = ok(await sendAs(flightDirector, allow(p)));
       ok(await closeTrajectory(trajectory));
       await restart();
-      expect(await sendAs(airlock, deny(p)), 'refused decided-again $p');
+      expect(await sendAs(flightDirector, deny(p)), 'refused decided-again $p');
       expect(await sendAs(driver, outcome(d, 'ran it')), 'refused not-owner');
       expect(
-        await sendAs(airlock, outcome('-', 'root')),
+        await sendAs(flightDirector, outcome('-', 'root')),
         'refused outcome-not-root',
       );
-      ok(await sendAs(airlock, outcome(d, 'nothing ran: closed')));
+      ok(await sendAs(flightDirector, outcome(d, 'nothing ran: closed')));
     });
 
     test('a table cannot list a decision as attaching', () {
       expect(
         () => SenderTable.parse(
-          bytesOf('attaching: airlock-decision-on-action\n'),
+          bytesOf('attaching: flight-director-decision-on-action\n'),
         ),
         throwsFormatException,
       );
@@ -3087,10 +3112,14 @@ void main() {
   });
 
   group('drivers', () {
-    const loop = 5001, airlock = 5002, web = 5003, files = 5006, other = 5007;
+    const loop = 5001,
+        flightDirector = 5002,
+        web = 5003,
+        files = 5006,
+        other = 5007;
     const table =
         '$loop users-assigned-to-trajectory proposed model-request\n'
-        '$airlock airlock-decision-on-action '
+        '$flightDirector flight-director-decision-on-action '
         'outcome-of-proposed-action trajectory-closed driver-version-expected\n'
         '$web driver-process-serving driver-process-stopped take '
         'outcome-of-proposed-action\n'
@@ -3213,7 +3242,7 @@ void main() {
     /// An `Allow` on [on] to [driver], listing [reads] for its driver to
     /// read.
     String allow(String on, String driver, {List<String> reads = const []}) =>
-        'airlock-decision-on-action\n-\n$on\ndriver $driver\n'
+        'flight-director-decision-on-action\n-\n$on\ndriver $driver\n'
         'valid-until $validUntil\n'
         '${[for (final read in reads) 'reads $read\n'].join()}\nallowed';
 
@@ -3278,35 +3307,37 @@ void main() {
     });
 
     group('reading', () {
-      test(
-        "a driver's users subscribe to its own decision chains alone",
-        () async {
-          final toWeb = ok(await sendAs(airlock, allow(proposal, 'web')));
-          now = DateTime.fromMillisecondsSinceEpoch(validUntil + 1);
-          final webOutcome = ok(
-            await sendAs(airlock, 'outcome-of-proposed-action\n$toWeb\nnone'),
-          );
-          final toFiles = ok(await sendAs(airlock, allow(request, 'files')));
-          const kinds =
-              'airlock-decision-on-action,take,outcome-of-proposed-action';
-          expect(await subscribeAs(web, 'subscribe $kinds from start'), [
-            toWeb,
-            webOutcome,
-          ]);
-          expect(await subscribeAs(files, 'subscribe $kinds from start'), [
-            toFiles,
-          ]);
-          expect(await getsAs(web, toFiles), isFalse);
-          expect(await getsAs(files, webOutcome), isFalse);
-          expect(await readAs(web, 'tip $toWeb'), 'tip $webOutcome');
-        },
-      );
+      test("a driver's users subscribe to its own decision chains alone", () async {
+        final toWeb = ok(await sendAs(flightDirector, allow(proposal, 'web')));
+        now = DateTime.fromMillisecondsSinceEpoch(validUntil + 1);
+        final webOutcome = ok(
+          await sendAs(
+            flightDirector,
+            'outcome-of-proposed-action\n$toWeb\nnone',
+          ),
+        );
+        final toFiles = ok(
+          await sendAs(flightDirector, allow(request, 'files')),
+        );
+        const kinds =
+            'flight-director-decision-on-action,take,outcome-of-proposed-action';
+        expect(await subscribeAs(web, 'subscribe $kinds from start'), [
+          toWeb,
+          webOutcome,
+        ]);
+        expect(await subscribeAs(files, 'subscribe $kinds from start'), [
+          toFiles,
+        ]);
+        expect(await getsAs(web, toFiles), isFalse);
+        expect(await getsAs(files, webOutcome), isFalse);
+        expect(await readAs(web, 'tip $toWeb'), 'tip $webOutcome');
+      });
 
       test('a deny is no driver\'s', () async {
         final denied = ok(
           await sendAs(
-            airlock,
-            'airlock-decision-on-action\n-\n$proposal\n\ndenied',
+            flightDirector,
+            'flight-director-decision-on-action\n-\n$proposal\n\ndenied',
           ),
         );
         expect(await getsAs(web, denied), isFalse);
@@ -3314,20 +3345,25 @@ void main() {
       });
 
       test('a user no driver: line names reads no decision', () async {
-        ok(await sendAs(airlock, allow(proposal, 'web')));
+        ok(await sendAs(flightDirector, allow(proposal, 'web')));
         expect(
           await readAs(
             other,
-            'subscribe airlock-decision-on-action from start',
+            'subscribe flight-director-decision-on-action from start',
           ),
-          'refused not-granted airlock-decision-on-action',
+          'refused not-granted flight-director-decision-on-action',
         );
       });
 
       test("driver-reads: kinds are reached by get, from an Allow to the "
           'driver that lists them, until the trajectory closes', () async {
         expect(await getsAs(web, request), isFalse);
-        ok(await sendAs(airlock, allow(proposal, 'web', reads: [request])));
+        ok(
+          await sendAs(
+            flightDirector,
+            allow(proposal, 'web', reads: [request]),
+          ),
+        );
         expect(await getsAs(web, request), isTrue);
         // Never by subscribing: that grant starts after what it covers.
         expect(
@@ -3339,7 +3375,7 @@ void main() {
         expect(await getsAs(web, proposal), isFalse);
         ok(
           await sendAs(
-            airlock,
+            flightDirector,
             'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
           ),
         );
@@ -3348,32 +3384,49 @@ void main() {
 
       test("a driver-reads: kind on another driver's decision chain stays "
           "that driver's", () async {
-        final toFiles = ok(await sendAs(airlock, allow(request, 'files')));
-        ok(await sendAs(airlock, allow(proposal, 'web')));
+        final toFiles = ok(
+          await sendAs(flightDirector, allow(request, 'files')),
+        );
+        ok(await sendAs(flightDirector, allow(proposal, 'web')));
         now = DateTime.fromMillisecondsSinceEpoch(validUntil + 1);
-        // The airlock may extend a decision chain with any kind it may send.
+        // The flight director may extend a decision chain with any kind it may send.
         await startWith(
           table.replaceFirst('trajectory-closed', 'model-request'),
         );
         final onFiles = ok(
-          await sendAs(airlock, 'model-request\n$toFiles\nfiles only'),
+          await sendAs(flightDirector, 'model-request\n$toFiles\nfiles only'),
         );
         expect(await getsAs(files, onFiles), isTrue);
         expect(await getsAs(web, onFiles), isFalse);
       });
 
       test('ending the mission ends the driver-reads: grant', () async {
-        ok(await sendAs(airlock, allow(proposal, 'web', reads: [request])));
+        ok(
+          await sendAs(
+            flightDirector,
+            allow(proposal, 'web', reads: [request]),
+          ),
+        );
         expect(await getsAs(web, request), isTrue);
         await startWith(
           table.replaceFirst('trajectory-closed', 'mission-ended'),
         );
-        ok(await sendAs(airlock, 'mission-ended\n-\n{"mission":"$mission"}'));
+        ok(
+          await sendAs(
+            flightDirector,
+            'mission-ended\n-\n{"mission":"$mission"}',
+          ),
+        );
         expect(await getsAs(web, request), isFalse);
       });
 
       test('an Allow to another driver opens no driver-reads: grant', () async {
-        ok(await sendAs(airlock, allow(proposal, 'files', reads: [request])));
+        ok(
+          await sendAs(
+            flightDirector,
+            allow(proposal, 'files', reads: [request]),
+          ),
+        );
         expect(await getsAs(web, request), isFalse);
       });
 
@@ -3390,14 +3443,24 @@ void main() {
         final undecided = ok(
           await sendAs(loop, 'model-request\n$toFiles\nnever decided'),
         );
-        ok(await sendAs(airlock, allow(second, 'files', reads: [toFiles])));
-        ok(await sendAs(airlock, allow(proposal, 'web', reads: [request])));
+        ok(
+          await sendAs(
+            flightDirector,
+            allow(second, 'files', reads: [toFiles]),
+          ),
+        );
+        ok(
+          await sendAs(
+            flightDirector,
+            allow(proposal, 'web', reads: [request]),
+          ),
+        );
         expect(await getsAs(web, request), isTrue);
         expect(await getsAs(web, toFiles), isFalse);
         expect(await getsAs(web, undecided), isFalse);
         // An Allow that lists nothing reaches nothing.
         final third = ok(await sendAs(loop, 'proposed\n$undecided\nask again'));
-        ok(await sendAs(airlock, allow(third, 'web')));
+        ok(await sendAs(flightDirector, allow(third, 'web')));
         expect(await getsAs(web, undecided), isFalse);
       });
 
@@ -3417,19 +3480,28 @@ void main() {
         );
         final unknownEntry = 'f' * 64;
         expect(
-          await sendAs(airlock, allow(proposal, 'web', reads: [unknownEntry])),
+          await sendAs(
+            flightDirector,
+            allow(proposal, 'web', reads: [unknownEntry]),
+          ),
           'refused unknown $unknownEntry',
         );
         expect(
-          await sendAs(airlock, allow(proposal, 'web', reads: [theirs])),
+          await sendAs(flightDirector, allow(proposal, 'web', reads: [theirs])),
           'refused reads-not-on-trajectory $theirs',
         );
         // A decision's chain is its driver's alone.
         final toFiles = ok(
-          await sendAs(airlock, allow(request, 'files', reads: [request])),
+          await sendAs(
+            flightDirector,
+            allow(request, 'files', reads: [request]),
+          ),
         );
         expect(
-          await sendAs(airlock, allow(proposal, 'web', reads: [toFiles])),
+          await sendAs(
+            flightDirector,
+            allow(proposal, 'web', reads: [toFiles]),
+          ),
           'refused reads-not-on-trajectory $toFiles',
         );
         // A lost entry may be on any chain. It comes before the proposal,
@@ -3442,10 +3514,10 @@ void main() {
         ).deleteSync();
         await restart();
         expect(
-          await sendAs(airlock, allow(later, 'web', reads: [theirs])),
+          await sendAs(flightDirector, allow(later, 'web', reads: [theirs])),
           'refused hole $theirs',
         );
-        ok(await sendAs(airlock, allow(later, 'web', reads: [request])));
+        ok(await sendAs(flightDirector, allow(later, 'web', reads: [request])));
       });
 
       test("an Allow lists no entry of the service's chain or of a chain no "
@@ -3457,7 +3529,7 @@ void main() {
         );
         for (final read in [started, serving]) {
           expect(
-            await sendAs(airlock, allow(proposal, 'web', reads: [read])),
+            await sendAs(flightDirector, allow(proposal, 'web', reads: [read])),
             'refused reads-not-on-trajectory $read',
           );
         }
@@ -3485,14 +3557,17 @@ void main() {
         ).deleteSync();
         await restart();
         expect(
-          await sendAs(airlock, allow(later, 'web', reads: [theirs])),
+          await sendAs(flightDirector, allow(later, 'web', reads: [theirs])),
           'refused hole $elsewhere',
         );
       });
 
       test('a restart reads the grants back', () async {
         final toWeb = ok(
-          await sendAs(airlock, allow(proposal, 'web', reads: [request])),
+          await sendAs(
+            flightDirector,
+            allow(proposal, 'web', reads: [request]),
+          ),
         );
         await restart();
         expect(await getsAs(web, toWeb), isTrue);
@@ -3526,12 +3601,14 @@ void main() {
       Future<String> allowed() async {
         final p = ok(await sendAs(loop, 'proposed\n$tip\nanother'));
         tip = p;
-        return ok(await sendAs(airlock, allow(p, 'web', reads: [request])));
+        return ok(
+          await sendAs(flightDirector, allow(p, 'web', reads: [request])),
+        );
       }
 
       setUp(() async {
         tip = request;
-        expectedA = ok(await sendAs(airlock, expectVersion('a' * 40)));
+        expectedA = ok(await sendAs(flightDirector, expectVersion('a' * 40)));
       });
 
       test('a take from the unit at the expected version hands the chain to '
@@ -3539,7 +3616,7 @@ void main() {
         final d = await allowed();
         final t = ok(await sendAs(web, take(d, web)));
         expect(
-          await sendAs(airlock, outcome(t, 'nothing ran')),
+          await sendAs(flightDirector, outcome(t, 'nothing ran')),
           'refused not-owner',
         );
         expect(await sendAs(files, outcome(t, 'ran it')), 'refused not-owner');
@@ -3565,8 +3642,8 @@ void main() {
         );
         final denied = ok(
           await sendAs(
-            airlock,
-            'airlock-decision-on-action\n-\n$request\n\ndenied',
+            flightDirector,
+            'flight-director-decision-on-action\n-\n$request\n\ndenied',
           ),
         );
         expect(
@@ -3628,14 +3705,14 @@ void main() {
       test('a lost driver-version-expected after the latest readable one '
           'refuses takes until it heals', () async {
         final expectB = expectVersion('b' * 40, after: expectedA);
-        final b = ok(await sendAs(airlock, expectB));
+        final b = ok(await sendAs(flightDirector, expectB));
         final d = await allowed();
         File('${dir.path}/objects/${b.substring(0, 2)}/${b.substring(2)}')
             .deleteSync();
         await restart();
         // The older readable entry expects a, which web runs.
         expect(await sendAs(web, take(d, web)), 'refused hole $b');
-        ok(await sendAs(airlock, expectB));
+        ok(await sendAs(flightDirector, expectB));
         expect(await sendAs(web, take(d, web)), 'refused wrong-version');
       });
 
@@ -3661,7 +3738,7 @@ void main() {
         final t = ok(await sendAs(web, take(d1, web)));
         ok(
           await sendAs(
-            airlock,
+            flightDirector,
             'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
           ),
         );
@@ -3751,7 +3828,7 @@ void main() {
         final t1 = ok(await sendAs(web, take(d1, web)));
         await restart();
         expect(
-          await sendAs(airlock, outcome(t1, 'nothing ran')),
+          await sendAs(flightDirector, outcome(t1, 'nothing ran')),
           'refused not-owner',
         );
         pid = 200;
@@ -3765,14 +3842,19 @@ void main() {
 
       test('a take runs the latest version expected for its driver', () async {
         final d = await allowed();
-        ok(await sendAs(airlock, expectVersion('b' * 40, after: expectedA)));
+        ok(
+          await sendAs(
+            flightDirector,
+            expectVersion('b' * 40, after: expectedA),
+          ),
+        );
         expect(await sendAs(web, take(d, web)), 'refused wrong-version');
         running = 'b' * 40;
         ok(await sendAs(web, take(d, web)));
         // No expectation for a driver: nothing it runs is expected.
         final toFiles = ok(
           await sendAs(
-            airlock,
+            flightDirector,
             allow(
               tip = ok(await sendAs(loop, 'proposed\n$tip\nfor files')),
               'files',
@@ -3795,7 +3877,7 @@ void main() {
           'driver web\nversion ${'a' * 40}-${'c' * 12}\nmore\n',
         ]) {
           expect(
-            await sendAs(airlock, 'driver-version-expected\n-\n$bad'),
+            await sendAs(flightDirector, 'driver-version-expected\n-\n$bad'),
             'refused driver-version-expected-body',
             reason: bad,
           );
@@ -3806,19 +3888,25 @@ void main() {
           'expected before', () async {
         final d = await allowed();
         final b = ok(
-          await sendAs(airlock, expectVersion('b' * 40, after: expectedA)),
+          await sendAs(
+            flightDirector,
+            expectVersion('b' * 40, after: expectedA),
+          ),
         );
         expect(await sendAs(web, take(d, web)), 'refused wrong-version');
         // As a root again, a's bytes are the first entry's.
         expect(
-          await sendAs(airlock, expectVersion('a' * 40)),
+          await sendAs(flightDirector, expectVersion('a' * 40)),
           'refused duplicate $expectedA',
         );
         expect(
-          await sendAs(airlock, expectVersion('a' * 40, after: expectedA)),
+          await sendAs(
+            flightDirector,
+            expectVersion('a' * 40, after: expectedA),
+          ),
           'refused not-tip $b',
         );
-        ok(await sendAs(airlock, expectVersion('a' * 40, after: b)));
+        ok(await sendAs(flightDirector, expectVersion('a' * 40, after: b)));
         ok(await sendAs(web, take(d, web)));
         // Read back on start: the rollback is still the latest.
         await restart();
@@ -3832,33 +3920,39 @@ void main() {
         // writes after its driver's newest is never left behind a tip.
         expect(
           await sendAs(
-            airlock,
+            flightDirector,
             expectVersion('b' * 40, after: expectedA, driver: 'files'),
           ),
           'refused kind-may-not-follow',
         );
         final filesA = ok(
-          await sendAs(airlock, expectVersion('a' * 40, driver: 'files')),
+          await sendAs(
+            flightDirector,
+            expectVersion('a' * 40, driver: 'files'),
+          ),
         );
         ok(
           await sendAs(
-            airlock,
+            flightDirector,
             expectVersion('b' * 40, after: filesA, driver: 'files'),
           ),
         );
         final webB = ok(
-          await sendAs(airlock, expectVersion('b' * 40, after: expectedA)),
+          await sendAs(
+            flightDirector,
+            expectVersion('b' * 40, after: expectedA),
+          ),
         );
         // Read back on start: which driver each version names.
         await restart();
         expect(
           await sendAs(
-            airlock,
+            flightDirector,
             expectVersion('c' * 40, after: webB, driver: 'files'),
           ),
           'refused kind-may-not-follow',
         );
-        ok(await sendAs(airlock, expectVersion('c' * 40, after: webB)));
+        ok(await sendAs(flightDirector, expectVersion('c' * 40, after: webB)));
         final d = await allowed();
         // A chain no trajectory owns, as the versions' is.
         final serving = ok(
@@ -3866,7 +3960,10 @@ void main() {
         );
         for (final previous in [serving, request, d, proposal]) {
           expect(
-            await sendAs(airlock, expectVersion('b' * 40, after: previous)),
+            await sendAs(
+              flightDirector,
+              expectVersion('b' * 40, after: previous),
+            ),
             'refused kind-may-not-follow',
             reason: previous,
           );
@@ -3877,15 +3974,23 @@ void main() {
           'its versions are one chain', () async {
         // web's first is expectedA: a second root would start another chain.
         expect(
-          await sendAs(airlock, expectVersion('b' * 40)),
+          await sendAs(flightDirector, expectVersion('b' * 40)),
           'refused kind-may-not-be-root',
         );
-        ok(await sendAs(airlock, expectVersion('a' * 40, driver: 'files')));
+        ok(
+          await sendAs(
+            flightDirector,
+            expectVersion('a' * 40, driver: 'files'),
+          ),
+        );
         // Read back on start: which drivers have a first version.
         await restart();
         for (final driver in ['web', 'files']) {
           expect(
-            await sendAs(airlock, expectVersion('c' * 40, driver: driver)),
+            await sendAs(
+              flightDirector,
+              expectVersion('c' * 40, driver: driver),
+            ),
             'refused kind-may-not-be-root',
             reason: driver,
           );
@@ -3895,13 +4000,19 @@ void main() {
       test('a driver with no readable version gets no first one while an '
           'entry is lost, which may be it', () async {
         final lost = ok(
-          await sendAs(airlock, expectVersion('a' * 40, driver: 'files')),
+          await sendAs(
+            flightDirector,
+            expectVersion('a' * 40, driver: 'files'),
+          ),
         );
         File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
             .deleteSync();
         await restart();
         expect(
-          await sendAs(airlock, expectVersion('b' * 40, driver: 'files')),
+          await sendAs(
+            flightDirector,
+            expectVersion('b' * 40, driver: 'files'),
+          ),
           'refused hole $lost',
         );
       });
@@ -3925,40 +4036,44 @@ void main() {
         );
       });
 
-      test('the airlock ends an untaken Allow only once no take can '
+      test('the flight director ends an untaken Allow only once no take can '
           'land', () async {
         final d = await allowed();
         expect(
-          await sendAs(airlock, outcome(d, 'nothing ran: expired')),
+          await sendAs(flightDirector, outcome(d, 'nothing ran: expired')),
           'refused not-yet',
         );
         now = DateTime.fromMillisecondsSinceEpoch(validUntil);
         expect(
-          await sendAs(airlock, outcome(d, 'nothing ran: expired')),
+          await sendAs(flightDirector, outcome(d, 'nothing ran: expired')),
           'refused not-yet',
         );
         now = DateTime.fromMillisecondsSinceEpoch(validUntil + 1);
-        ok(await sendAs(airlock, outcome(d, 'nothing ran: expired')));
+        ok(await sendAs(flightDirector, outcome(d, 'nothing ran: expired')));
         now = DateTime.fromMillisecondsSinceEpoch(validUntil - 1000);
         final closing = await allowed();
         ok(
           await sendAs(
-            airlock,
+            flightDirector,
             'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
           ),
         );
-        ok(await sendAs(airlock, outcome(closing, 'nothing ran: closed')));
+        ok(
+          await sendAs(flightDirector, outcome(closing, 'nothing ran: closed')),
+        );
         // A deny's ending waits on nothing.
         final denied = ok(
           await sendAs(
-            airlock,
-            'airlock-decision-on-action\n-\n$request\n\ndenied',
+            flightDirector,
+            'flight-director-decision-on-action\n-\n$request\n\ndenied',
           ),
         );
-        ok(await sendAs(airlock, outcome(denied, 'nothing ran: denied')));
+        ok(
+          await sendAs(flightDirector, outcome(denied, 'nothing ran: denied')),
+        );
       });
 
-      test('once its user leaves the driver, the airlock ends a take and the '
+      test('once its user leaves the driver, the flight director ends a take and the '
           'user cannot', () async {
         final d = await allowed();
         final t = ok(await sendAs(web, take(d, web)));
@@ -3971,7 +4086,7 @@ void main() {
           await sendAs(web, outcome(t, 'ran it')),
           'refused not-a-user-of-the-driver',
         );
-        ok(await sendAs(airlock, outcome(t, 'stopped partway')));
+        ok(await sendAs(flightDirector, outcome(t, 'stopped partway')));
       });
 
       test(
@@ -3993,7 +4108,7 @@ void main() {
       // subscribes from inside its unit only if the kernel reads that unit.
       test('a driver user subscribes to decision chains only from inside its '
           'unit, Allow or none', () async {
-        const kinds = 'airlock-decision-on-action';
+        const kinds = 'flight-director-decision-on-action';
         expect(
           await subscribeAs(files, 'subscribe $kinds from start'),
           <String>[],
@@ -4023,7 +4138,7 @@ void main() {
         final t = ok(await sendAs(web, take(d, web)));
         ok(
           await sendAs(
-            airlock,
+            flightDirector,
             'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
           ),
         );
@@ -4043,7 +4158,7 @@ void main() {
         final t = ok(await sendAs(web, take(d, web)));
         ok(
           await sendAs(
-            airlock,
+            flightDirector,
             'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
           ),
         );
@@ -4062,12 +4177,12 @@ void main() {
         await allowed();
         expect(await getsAs(web, request), isTrue);
         final closing = 'trajectory-closed\n-\n{"trajectory":"$trajectory"}';
-        final c = ok(await sendAs(airlock, closing));
+        final c = ok(await sendAs(flightDirector, closing));
         File('${dir.path}/objects/${c.substring(0, 2)}/${c.substring(2)}')
             .deleteSync();
         await restart();
         expect(await getsAs(web, request), isFalse);
-        ok(await sendAs(airlock, closing));
+        ok(await sendAs(flightDirector, closing));
         expect(await getsAs(web, request), isFalse);
       });
 
@@ -4130,7 +4245,7 @@ void main() {
         'driver: web 5003=a.service\ndriver-reads: web *\n',
         for (final kind in [
           'take',
-          'airlock-decision-on-action',
+          'flight-director-decision-on-action',
           'outcome-of-proposed-action',
           'users-assigned-uids',
           'started',

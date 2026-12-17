@@ -35,10 +35,10 @@ final class Kind {
   /// The kind that closes every chain of one trajectory.
   static final trajectoryClosed = SenderWritableKind._('trajectory-closed');
 
-  /// The airlock's decision on one proposed action, attached to the
+  /// The flight director's decision on one proposed action, attached to the
   /// proposal; its body is a `DecisionBody`.
-  static final airlockDecisionOnAction = SenderWritableKind._(
-    'airlock-decision-on-action',
+  static final flightDirectorDecisionOnAction = SenderWritableKind._(
+    'flight-director-decision-on-action',
   );
 
   /// A driver claiming an `Allow` decision, extending its chain; its body
@@ -80,7 +80,7 @@ final class Kind {
       usersAssignedToTrajectory,
       missionEnded,
       trajectoryClosed,
-      airlockDecisionOnAction,
+      flightDirectorDecisionOnAction,
       take,
       outcomeOfProposedAction,
       driverVersionExpected,

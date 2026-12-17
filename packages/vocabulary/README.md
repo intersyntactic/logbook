@@ -21,7 +21,7 @@ What it holds:
   mints once at start.
 - `AttachedBody`: an attaching entry's parent line and the rest.
 - `DecisionBody`: a decision's parent line, its head, an empty line,
-  then the airlock's own bytes. Only an `Allow` has head lines:
+  then the flight director's own bytes. Only an `Allow` has head lines:
   `driver <name>`, `valid-until <UTC ms>` and a `reads <id>` line for
   each entry the driver may get.
 

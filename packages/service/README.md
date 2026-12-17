@@ -249,7 +249,7 @@ chain fork.
 
 The sender table has one line per user, then the kinds that user may send:
 
-    airlock witnessed decided returned narrowed
+    flight-director witnessed decided returned narrowed
     loop turn
 
 ### Chains a trajectory owns
@@ -365,7 +365,7 @@ Chains a trajectory owns, attached chains and decisions' chains keep their
 own rules above, which no line changes: an attaching kind's root attaches
 whatever a line says about it. A table may not name
 `users-assigned-to-trajectory`, `users-assigned-uids`,
-`airlock-decision-on-action`, `take`, `driver-version-expected`,
+`flight-director-decision-on-action`, `take`, `driver-version-expected`,
 `outcome-of-proposed-action` or the read records anywhere on an `extends:` or `once:` line: where those go is the
 service's to say.
 
@@ -391,16 +391,16 @@ them starts a fresh logbook.
 
 ### Dispatch through the logbook
 
-The airlock's decisions and their outcomes follow stricter rules, which
+The flight director's decisions and their outcomes follow stricter rules, which
 hold from a logbook's first entry. A deployment moving to these rules
 starts a fresh logbook: none of an older logbook's chains carry across.
 
-- `airlock-decision-on-action` is a root that attaches by itself, with no
+- `flight-director-decision-on-action` is a root that attaches by itself, with no
   `attaching:` line (a table that lists it there is refused). Its first body
   line names the entry it decides on, usually a proposal; an `Allow` then
   has `driver <name>` and `valid-until <ms>` lines, then a `reads <id>` line
   for each entry its driver may `get`, and a deny has none of them. Either
-  way the head ends with an empty line, and what follows is the airlock's
+  way the head ends with an empty line, and what follows is the flight director's
   own (is_logbook_vocabulary's `DecisionBody`). It joins that entry's
   trajectory.
 - An `Allow` lists only entries on chains its own trajectory owns:
@@ -421,7 +421,7 @@ starts a fresh logbook: none of an older logbook's chains carry across.
   entry and after close, since it dispatches nothing.
 - Until a take, only a user the table lets send decisions may extend a
   decision's chain (`refused not-owner` otherwise), and closing never
-  freezes it, so the airlock can always end it with an outcome. Its first
+  freezes it, so the flight director can always end it with an outcome. Its first
   extension of an `Allow` ends the `Allow` untaken, so it is accepted only
   once no take can land: the trajectory closed, its mission ended, or the
   logbook's clock past `valid-until`. Before that it is `refused not-yet`,
@@ -437,7 +437,7 @@ starts a fresh logbook: none of an older logbook's chains carry across.
   or extending it, is refused `hole <id>` naming the lost entry, never read
   as unowned or as not a decision chain. A decision's own chain is the one
   exception: its owner is the sender table's, not the trajectory's, so the
-  airlock can still end it. Sending the lost entry's bytes again lifts it.
+  flight director can still end it. Sending the lost entry's bytes again lifts it.
 
 ### Drivers
 
@@ -463,7 +463,7 @@ against the unit (see Takes).
   whether the driver is live.
 - A driver's users may read its decision chains: each `Allow` whose head
   names their driver, and every entry that extends its chain. They may
-  `subscribe` to `airlock-decision-on-action`, `take` and
+  `subscribe` to `flight-director-decision-on-action`, `take` and
   `outcome-of-proposed-action`, and see only their own driver's. A deny
   names no driver, so no driver reads it.
 - A `driver-reads:` line lets a driver's users `get` more kinds on the
@@ -534,7 +534,7 @@ process: steps 7 and 8 again, so a second life of the unit can finish a
 dead life's take but never write over a live one's. A closed trajectory
 refuses no outcome of a take. Once no `driver:` line gives the user the
 driver any more, the user is `refused not-a-user-of-the-driver`, and the
-airlock's user may end the take instead. Anyone else is `refused
+flight director's user may end the take instead. Anyone else is `refused
 not-owner`.
 
 `driver-version-expected` is two lines, `driver <name>` and
@@ -615,7 +615,7 @@ it. A reader sends one line:
   `<trajectory>` is the trajectory that owns the entry's chain, or `-` for
   none. A chain is a trajectory's when it starts at that trajectory's
   `users-assigned-to-trajectory`, at a root of an attaching kind whose
-  parent is on one, or at an `airlock-decision-on-action` on an entry of
+  parent is on one, or at a `flight-director-decision-on-action` on an entry of
   one. So a reader learns which trajectory an entry is on without walking
   `previous` links, and needs only the kinds it uses: a decision and the
   outcome after it carry the proposal's trajectory. An entry that names its
@@ -661,7 +661,7 @@ lets `get` and `tip` reach entries with no header or whose bytes are lost,
 which `subscribe` never sends (`tip` of an entry with no header says
 `nochain`):
 
-    reads: airlock event-admitted-to-mission users-assigned-to-trajectory
+    reads: flight-director event-admitted-to-mission users-assigned-to-trajectory
     reads: backup *
 
 A user no `reads:` or `driver:` line names reads nothing, whatever
