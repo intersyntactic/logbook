@@ -14,8 +14,11 @@
 - **The JSON bodies the logbook reads go through checked_json**:
   `users-assigned-to-trajectory`, `users-assigned-uids`,
   `trajectory-closed` and `mission-ended`. A body that names a key twice
-  is now refused, where `jsonDecode` kept the last value, and so are
-  unsafe integers and strings with lone surrogates or noncharacters.
+  is now refused, where `jsonDecode` kept the last value, and so is one
+  with an integer past 2^53. A `users-assigned-*` body with a lone
+  surrogate or noncharacter is refused too; in a `trajectory-closed` or
+  `mission-ended` body, whose other fields are the docking station's, it
+  becomes U+FFFD and the close still lands.
 - **The code hash covers `checked_json`'s `lib/`**, since the service now
   runs it, so it changes, and the README's command names it.
 
