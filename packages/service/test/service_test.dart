@@ -4392,10 +4392,13 @@ void main() {
             await sendAs(files, take(untaken, files, nonce: '2')),
             'refused not-owner',
           );
-          // Nor does the take hold the earlier trajectory's reads open.
+          // Nor does the take hold the earlier trajectory's reads open, and
+          // nothing else ends it: the flight director speaks for no driver.
           expect(await getsAs(files, onA), isFalse);
-          // The flight director answers the proposal instead.
-          ok(await sendAs(flightDirector, outcome(t, 'may have run')));
+          expect(
+            await sendAs(flightDirector, outcome(t, 'may have run')),
+            'refused not-owner',
+          );
           await startWith(suitTable);
           expect(
             await sendAs(files, outcome(t, 'read the new files')),
@@ -4403,8 +4406,8 @@ void main() {
           );
         });
 
-        test('a lost assignment of its own trajectory holds the take for '
-            'everyone until it heals', () async {
+        test('a lost assignment of its own trajectory holds the take until '
+            'it heals', () async {
           File(
             '${dir.path}/objects/${assignedA.substring(0, 2)}/'
             '${assignedA.substring(2)}',
@@ -4414,17 +4417,9 @@ void main() {
             await sendAs(files, outcome(t, 'ran it')),
             'refused hole $assignedA',
           );
-          expect(
-            await sendAs(flightDirector, outcome(t, 'may have run')),
-            'refused hole $assignedA',
-          );
           ok(await sendAs(loop, assigned(a, suit)));
           // Healed: a closed, its suit no later trajectory's, so the
-          // driver reports and the flight director may not.
-          expect(
-            await sendAs(flightDirector, outcome(t, 'may have run')),
-            'refused not-owner',
-          );
+          // driver reports.
           ok(await sendAs(files, outcome(t, 'ran it')));
         });
 

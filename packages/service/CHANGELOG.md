@@ -10,10 +10,9 @@
     driver's suit is a later trajectory's suit. Then nothing more from the
     driver extends it (`refused trajectory-closed <id>` or
     `mission-ended <id>`), it no longer keeps that trajectory's
-    `driver-reads:` grant open, and the flight director may end it, as it
-    may a take whose user lost its driver. When the trajectory is in lost
-    bytes, so whether its suit is a later one's cannot be known, the hole
-    holds the driver and the flight director alike until it heals.
+    `driver-reads:` grant open. The take stays unended. When the
+    trajectory is in lost bytes, so whether its suit is a later one's
+    cannot be known, the hole holds the take until it heals.
   - With any such line, a table that lets a second user send
     `users-assigned-to-trajectory` is refused at start.
 

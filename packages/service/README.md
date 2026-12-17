@@ -566,9 +566,11 @@ dead life's take but never write over a live one's. A closed trajectory
 refuses no outcome of a take, unless the driver's suit is now a later
 trajectory's (see `suit-driver:` above). Once no `driver:` line gives the
 user the driver any more, the user is `refused not-a-user-of-the-driver`,
-and the flight director's user may end the take instead; so too when the
-driver's suit is a later trajectory's. Lost bytes that keep that from being
-known hold both until they heal. Anyone else is `refused
+and the flight director's user may end the take instead. A take its driver
+may no longer extend because its suit is a later trajectory's stays
+unended: on a closed trajectory, that is its record. Lost bytes that keep
+it from being known whether the suit is a later one's hold the take until
+they heal. Anyone else is `refused
 not-owner`.
 
 `driver-version-expected` is two lines, `driver <name>` and

@@ -1286,10 +1286,11 @@ final class LogbookService {
   /// After a take, the chain is the taking user's, written by its live
   /// driver process (see [_refuseDriverProcess]). Once no `driver:` line
   /// gives that user the chain's driver, the user may write nothing, and the
-  /// flight director may end the take; so too once the driver's suit is a
-  /// later trajectory's (see [_refuseOnceDriversSuitIsALaterTrajectorys]).
-  /// Otherwise a trajectory closing never freezes the chain, so whatever
-  /// began can report.
+  /// flight director may end the take. A trajectory closing never freezes
+  /// the chain, so whatever began can report, until the driver's suit is a
+  /// later trajectory's (see [_refuseOnceDriversSuitIsALaterTrajectorys]);
+  /// then nothing more extends it, and an unended take on a closed
+  /// trajectory is its record.
   WriteRefusal? _extendDecision(
     UserId user,
     bool decides,
@@ -1328,14 +1329,7 @@ final class LogbookService {
       }
       return _refuseDriverProcess(user, process);
     }
-    if (flightDirector) {
-      if (!stillTheDrivers) return null;
-      final takerRefused = _refuseOnceDriversSuitIsALaterTrajectorys(chain);
-      // Lost bytes may heal into a state where the taker reports, so they
-      // hold the flight director as they hold the taker.
-      if (takerRefused is RefusedHole) return takerRefused;
-      if (takerRefused != null) return null;
-    }
+    if (flightDirector && !stillTheDrivers) return null;
     return const RefusedWithoutDetail(.notOwner);
   }
 
@@ -1348,8 +1342,8 @@ final class LogbookService {
   /// later assignment is held by the hole check every extension makes:
   /// nothing on [chain] can come after it, since this refuses what would.
   /// When the chain's trajectory is in lost bytes, whether its suit is a
-  /// later one's cannot be known, so that hole holds the take, for the
-  /// flight director too, until it heals.
+  /// later one's cannot be known, so that hole holds the take until it
+  /// heals.
   WriteRefusal? _refuseOnceDriversSuitIsALaterTrajectorys(
     _DecisionChain chain,
   ) {
