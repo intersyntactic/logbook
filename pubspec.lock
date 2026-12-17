@@ -165,10 +165,10 @@ packages:
     dependency: transitive
     description:
       name: is_driver_version_check
-      sha256: ac8420c7d3f2fd0161df97737744f52f076c5312ca6a59560cc18b84d05d31bb
+      sha256: ce232a2f0840405e630cd5d0852175bec0413d458ea8d7cc1eb22e00769c6c26
       url: "https://pub.dev"
     source: hosted
-    version: "0.9.0"
+    version: "0.10.0"
   is_node_vocabulary:
     dependency: transitive
     description:
@@ -181,10 +181,10 @@ packages:
     dependency: transitive
     description:
       name: is_unix_socket_user_check
-      sha256: be2f0f42571aac03ff9bf2334ecef0341d3c80adf65c2c9e7740c09a2b2bb28a
+      sha256: e433eaef56d6d527f63ae9d3f9f0c75ee1bd046f375144d334a19b04f9f6d215
       url: "https://pub.dev"
     source: hosted
-    version: "0.4.0"
+    version: "0.5.0"
   lints:
     dependency: "direct dev"
     description:
