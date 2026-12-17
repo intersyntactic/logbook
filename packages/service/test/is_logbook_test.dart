@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_logbook/is_logbook.dart';
-import 'package:is_logbook_format/is_logbook_format.dart';
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:test/test.dart';
 
 Uint8List bytesOf(String s) => utf8.encode(s);
@@ -111,7 +111,7 @@ void main() {
 
   for (final package in [
     'is_driver_version_check',
-    'is_logbook_format',
+    'is_logbook_vocabulary',
     'is_unix_socket_user_check',
   ]) {
     test("the code hash covers $package's code", () {

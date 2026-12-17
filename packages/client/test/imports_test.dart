@@ -50,7 +50,7 @@ void main() {
     expect(writerReachedFrom, isEmpty);
     // The walk really left this package: the format is reached.
     expect(
-      seen.any((f) => f.path.contains('is_logbook_format')),
+      seen.any((f) => f.path.contains('is_logbook_vocabulary')),
       isTrue,
       reason: '$seen',
     );

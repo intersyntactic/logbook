@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.0
+
+- **Breaking: on is_logbook_vocabulary ^0.10.0**, the new name of
+  is_logbook_format. The code is the same; `Kind`, `WriteAnswer` and the
+  refusals are now is_logbook_vocabulary's types, so import them from
+  `package:is_logbook_vocabulary/is_logbook_vocabulary.dart`.
+- **Breaking: on is_node_vocabulary ^0.1.0**, the new name of is_shapes,
+  which brings checked_json 0.7. `EntryId` and `TrajectoryId` are now
+  is_node_vocabulary's types: import them from
+  `package:is_node_vocabulary/is_node_vocabulary.dart`.
+
 ## 0.14.0
 
 Moves to [is_logbook_format 0.9.0](https://pub.dev/packages/is_logbook_format/versions/0.9.0),

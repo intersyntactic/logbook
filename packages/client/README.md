@@ -4,16 +4,16 @@ The one client for an [is_logbook](https://pub.dev/packages/is_logbook)
 service: a writer for its write socket and a reader for its read socket. It
 replaces the copies of the socket protocol that each program used to carry.
 
-It depends on [is_logbook_format](https://pub.dev/packages/is_logbook_format),
+It depends on [is_logbook_vocabulary](https://pub.dev/packages/is_logbook_vocabulary),
 the entry format alone, and not on is_logbook: a program on this client
 reaches the logbook only through the service's sockets, never by opening its
 directory.
 
 It re-exports nothing. Import each type it uses from the package that
 defines it, and name that package in your own pubspec: `Kind` from
-is_logbook_format, `ObjectId` from
+is_logbook_vocabulary, `ObjectId` from
 [is_content_id](https://pub.dev/packages/is_content_id), and `EntryId` and
-`TrajectoryId` from [is_shapes](https://pub.dev/packages/is_shapes).
+`TrajectoryId` from [is_node_vocabulary](https://pub.dev/packages/is_node_vocabulary).
 
 Its tests run is_logbook 0.10.0, the version `test/logbook_service` pins,
 as a program of its own: the client and the service share no code in them,
@@ -41,7 +41,7 @@ An entry is its bytes, `<kind>\n<previous>\n<body>`, and its id is their
       case Unanswered(:final why):        // may be in: send the same again
     }
 
-The answer line is read with is_logbook_format's `WriteAnswer`, so a
+The answer line is read with is_logbook_vocabulary's `WriteAnswer`, so a
 refusal is one of its sealed `WriteRefusal` cases, never a string to pick
 apart. `WriteRefused.why` is its text, for messages. To act on the reason,
 match on it with the format's types:

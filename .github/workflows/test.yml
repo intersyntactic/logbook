@@ -48,7 +48,10 @@ jobs:
       # The service the tests run, a package outside the workspace, so its
       # helper program is analyzed too.
       - run: dart pub get --directory test/logbook_service
-      - run: dart analyze --fatal-infos
+      # Named folders, not the package: the nested test service makes a bare
+      # `dart analyze` here a run above a package, which drops the lint
+      # plugin's findings and still reports clean (dart-lang/sdk#65228).
+      - run: dart analyze --fatal-infos lib test
       - run: dart test
       - run: dart pub publish --dry-run
 

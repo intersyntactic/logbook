@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.0
+
+- **Breaking: on is_logbook_vocabulary ^0.10.0**, the new name of
+  is_logbook_format, with is_driver_version_check ^0.9.0,
+  is_unix_socket_user_check ^0.4.0 and is_logbook_client ^0.15.0, which
+  moved with it. The code is the same; its types are now
+  is_logbook_vocabulary's, so a program that passes them to the logbook
+  imports them from there. The code hash covers `is_logbook_vocabulary`'s
+  `lib/` where it covered `is_logbook_format`'s, so it changes, and the
+  README's command names the new package.
+
 ## 0.15.0
 
 - **A run names its code one of two ways.** A compiled build (an exe or
