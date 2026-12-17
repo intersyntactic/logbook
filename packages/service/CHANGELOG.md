@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.17.2
+
+- **A `suit-driver: <driver>=<suit> …` sender-table line**, naming the suit
+  each driver works in. A table without the line behaves as 0.17.1's.
+  - An `Allow` to such a driver is taken only when its trajectory's suit
+    is the driver's (`refused not-owner` otherwise).
+  - A take may still finish after its trajectory closes, until the
+    driver's suit is a later trajectory's suit. Then nothing more from the
+    driver extends it (`refused trajectory-closed <id>` or
+    `mission-ended <id>`), it no longer keeps that trajectory's
+    `driver-reads:` grant open. The take stays unended. When the
+    trajectory is in lost bytes, so whether its suit is a later one's
+    cannot be known, the hole holds the take until it heals.
+  - With any such line, a table that lets a second user send
+    `users-assigned-to-trajectory` is refused at start.
+
 ## 0.17.1
 
 - **On checked_json ^0.7.6**, which refuses an object of more than 512
