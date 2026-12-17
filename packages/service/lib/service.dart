@@ -74,6 +74,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:checked_json/checked_json.dart';
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_driver_version_check/is_driver_version_check.dart'
     show DriverVersion, DriverVersionExpectedBody, UnitName;
@@ -2126,10 +2127,7 @@ final class _TrajectoryId extends Sha256Name {
   /// whose `trajectory` is a trajectory id. The rest of the body is the
   /// docking station's to read. Null when it names none.
   static _TrajectoryId? trajectoryClosedIn(Uint8List body) =>
-      switch (_json(body)) {
-        {'trajectory': final String trajectory} => parse(trajectory),
-        _ => null,
-      };
+      _readJson(body, (json) => parse(json.string('trajectory')));
 }
 
 /// The id of a mission, which a `mission-ended` closes.
@@ -2147,16 +2145,17 @@ final class _MissionId extends Sha256Name {
   /// The mission a `mission-ended` entry's [body] names: a JSON object whose
   /// `mission` is a mission id. The rest of the body is the docking
   /// station's to read. Null when it names none.
-  static _MissionId? missionEndedIn(Uint8List body) => switch (_json(body)) {
-    {'mission': final String mission} => parse(mission),
-    _ => null,
-  };
+  static _MissionId? missionEndedIn(Uint8List body) =>
+      _readJson(body, (json) => parse(json.string('mission')));
 }
 
-/// [body] as JSON, or null when it is not.
-Object? _json(Uint8List body) {
+/// What [read] makes of [body] as a JSON object, or null when [body] is not
+/// one or [read] refuses it. `JsonObject.decode` also refuses a key named
+/// twice, so the logbook never acts on one value of a field while another
+/// reader of the same entry refuses it.
+T? _readJson<T>(Uint8List body, T? Function(JsonObject json) read) {
   try {
-    return jsonDecode(utf8.decode(body));
+    return read(JsonObject.decode(utf8.decode(body)));
   } on FormatException {
     return null;
   }
@@ -2274,26 +2273,19 @@ final class _UsersAssignedUids {
     }),
   );
 
-  static _UsersAssignedUids? parse(Uint8List body) {
-    final json = _json(body);
-    if (json
-        case {
-          'assignment': final String assignment,
-          'loopUser': final int loopUser,
-          'suit': final int suit,
-        }
-        when json.length == 3) {
-      return switch ((
-        ObjectId.parse(assignment),
-        UserId.parse(loopUser),
-        UserId.parse(suit),
+  static _UsersAssignedUids? parse(Uint8List body) => _readJson(
+    body,
+    (json) => json.strictly(
+      (r) => switch ((
+        ObjectId.parse(r.string('assignment')),
+        UserId.parse(r.integer('loopUser')),
+        UserId.parse(r.integer('suit')),
       )) {
         (final a?, final l?, final s?) => _UsersAssignedUids(a, l, s),
         _ => null,
-      };
-    }
-    return null;
-  }
+      },
+    ),
+  );
 }
 
 /// A `users-assigned-to-trajectory` entry's body, read strictly: exactly
@@ -2310,18 +2302,14 @@ final class _UsersAssigned {
   /// A user's name or uid, never one `id` could read as an option.
   static final _user = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9._-]*$');
 
-  static _UsersAssigned? parse(Uint8List body) {
-    final json = _json(body);
-    if (json
-        case {
-          'trajectory': final String trajectory,
-          'mission': final String mission,
-          'loopUser': final String loopUser,
-          'suit': final String suit,
-        }
-        when json.length == 4 &&
-            _user.hasMatch(loopUser) &&
-            _user.hasMatch(suit)) {
+  static _UsersAssigned? parse(Uint8List body) => _readJson(
+    body,
+    (json) => json.strictly((r) {
+      final trajectory = r.string('trajectory');
+      final mission = r.string('mission');
+      final loopUser = r.string('loopUser');
+      final suit = r.string('suit');
+      if (!_user.hasMatch(loopUser) || !_user.hasMatch(suit)) return null;
       return switch ((
         _TrajectoryId.parse(trajectory),
         _MissionId.parse(mission),
@@ -2331,9 +2319,8 @@ final class _UsersAssigned {
         (final t?, final m?, final l?, final s?) => _UsersAssigned(t, m, l, s),
         _ => null,
       };
-    }
-    return null;
-  }
+    }),
+  );
 }
 
 /// What follows an entry's two header lines.

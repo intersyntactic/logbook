@@ -690,6 +690,7 @@ void main() {
       final good = usersAssigned(trajectory1, mission1, '9001', '9002');
       for (final bad in [
         good.replaceFirst('}', ',"extra":1}'),
+        good.replaceFirst('}', ',"suit":"9003"}'),
         good.replaceFirst('"suit"', '"missionUser"'),
         good.replaceFirst(trajectory1, trajectory1.toUpperCase()),
         good.replaceFirst(mission1, 'b1'),

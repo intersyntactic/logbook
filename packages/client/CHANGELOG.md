@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.0
+
+- **Breaking: on is_logbook_vocabulary ^0.11.0**, where
+  `Kind.airlockDecisionOnAction` is now
+  `Kind.flightDirectorDecisionOnAction` (`flight-director-decision-on-action`).
+
 ## 0.15.0
 
 - **Breaking: on is_logbook_vocabulary ^0.10.0**, the new name of

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.17.0
+
+- **Breaking: the flight director's decision is
+  `flight-director-decision-on-action`**, on is_logbook_vocabulary ^0.11.0,
+  with is_driver_version_check ^0.10.0, is_unix_socket_user_check ^0.5.0
+  and is_logbook_client ^0.16.0, which moved with it.
+  `airlock-decision-on-action` is now an ordinary kind, with none of a
+  decision's rules: a sender table that still names it opens, and the
+  logbook treats what it lets that user write as ordinary entries. A
+  deploy that checks its table against `is_logbook:ownership_kinds`, which
+  prints the new name, catches the old one.
+- **The JSON bodies the logbook reads go through checked_json**:
+  `users-assigned-to-trajectory`, `users-assigned-uids`,
+  `trajectory-closed` and `mission-ended`. A body that names a key twice
+  is now refused, where `jsonDecode` kept the last value, and so are
+  unsafe integers and strings with lone surrogates or noncharacters.
+- **The code hash covers `checked_json`'s `lib/`**, since the service now
+  runs it, so it changes, and the README's command names it.
+
 ## 0.16.0
 
 - **Breaking: on is_logbook_vocabulary ^0.10.0**, the new name of

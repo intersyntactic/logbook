@@ -40,11 +40,13 @@
 /// process read them.
 ///
 /// THE CODE HASH is the [FileSetId] of the `lib/` files of this package and
-/// of the `is_content_id`, `is_driver_version_check`, `is_logbook_vocabulary`
-/// and `is_unix_socket_user_check` it runs with, each path under its
+/// of the `checked_json`, `is_content_id`, `is_driver_version_check`,
+/// `is_logbook_vocabulary` and `is_unix_socket_user_check` it runs with, each path under its
 /// package's name: the sha256 of what `shasum -a 256` prints for them, so
 /// the person can compute it without running this code (the README's
-/// "Checking it" gives the command). `is_content_id` is in it because it
+/// "Checking it" gives the command). `checked_json` is in it because it
+/// reads the JSON bodies that say who may write to a trajectory and which
+/// trajectories and missions have closed, `is_content_id` because it
 /// makes every name the logbook writes, `is_logbook_vocabulary` because it lays
 /// out every entry's bytes, and `is_unix_socket_user_check` and
 /// `is_driver_version_check` because they decide who the service lets
@@ -188,6 +190,7 @@ final class Logbook {
   /// The folders this package's code hash covers.
   static final _ownFolders = [
     for (final package in const [
+      'checked_json',
       'is_content_id',
       'is_driver_version_check',
       'is_logbook',
@@ -328,7 +331,7 @@ final class Logbook {
     _claim.closeSync();
   }
 
-  /// The hash of this package's `lib/`, `is_content_id`'s,
+  /// The hash of this package's `lib/`, `checked_json`'s, `is_content_id`'s,
   /// `is_driver_version_check`'s, `is_logbook_vocabulary`'s and
   /// `is_unix_socket_user_check`'s, as the library
   /// comment computes it, from the source on disk now

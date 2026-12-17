@@ -85,14 +85,14 @@ relative directory is resolved when the logbook opens.
 ## Checking it
 
 The code hash is the sha256 of what `shasum -a 256` prints for the `lib/`
-files of this package and of the `is_content_id`, `is_driver_version_check`,
+files of this package and of the `checked_json`, `is_content_id`, `is_driver_version_check`,
 `is_logbook_vocabulary` and `is_unix_socket_user_check` it runs with, each path under its package's
 name, so it can be checked without running any of its
 code. From the folder holding `.dart_tool` (this repo's root, which is a
 workspace, or the root of an app that uses the package), after
 `dart pub get`:
 
-    (cd .dart_tool && for p in is_content_id is_driver_version_check is_logbook is_logbook_vocabulary is_unix_socket_user_check; do
+    (cd .dart_tool && for p in checked_json is_content_id is_driver_version_check is_logbook is_logbook_vocabulary is_unix_socket_user_check; do
       r=$(sed -n "/\"name\": \"$p\"/{n;s|.*\"rootUri\": \"\(file://\)\{0,1\}\(.*\)\",|\2|p;}" package_config.json)
       (cd "$r/lib" && find . -type f -name '*.dart' -print0 | LC_ALL=C sort -z |
         xargs -0 shasum -a 256 | sed "s|  \./|  ./$p/|")
