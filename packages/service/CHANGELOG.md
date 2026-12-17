@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.1
+
+- **On checked_json ^0.7.6**, which refuses an object of more than 512
+  keys before building any map, so a body of colliding keys cannot make
+  one decode take minutes. The logbook's code is unchanged; the code hash
+  covers `checked_json`'s `lib/`, so it changes.
+
 ## 0.17.0
 
 - **Breaking: the flight director's decision is
