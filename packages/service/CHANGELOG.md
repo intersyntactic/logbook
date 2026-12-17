@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.2
+
+- **A `suit-driver: <drivers>` sender-table line**: a take of an `Allow`
+  to a driver it names is accepted only from the suit of the `Allow`'s
+  trajectory (`refused not-owner` otherwise), and once that suit is
+  assigned to a later trajectory, nothing more extends the take
+  (`refused trajectory-closed <id>` or `mission-ended <id>`). A run may
+  still finish after its trajectory closes. Off under `one-user:`. A table
+  without the line behaves as 0.17.1's.
+- **One user alone may send `users-assigned-to-trajectory`**: a table that
+  gives the kind to a second user is refused at start.
+
 ## 0.17.1
 
 - **On checked_json ^0.7.6**, which refuses an object of more than 512

@@ -29,7 +29,7 @@
 ///
 /// A trajectory's chain is owned. An entry of kind
 /// [Kind.usersAssignedToTrajectory] starts it and names the one user who
-/// may extend it, its loop user, and the user that wears its suit. No
+/// may extend it, its loop user, and the user assigned as its suit. No
 /// trajectory is assigned twice, and no user is in use by two open
 /// trajectories, unless the table has a `one-user:` line (see
 /// [SenderTable]). Straight after one it accepts, the service writes a
@@ -174,6 +174,14 @@ enum OwnershipKind {
 /// A line `driver-reads: <driver> <kinds>` lets that driver's users `get`
 /// entries of those kinds that an `Allow` to the driver lists in its `reads`
 /// lines, until the trajectory is closed or its mission ended.
+///
+/// A line `suit-driver: <drivers>` names drivers whose users are suits: a
+/// take of an `Allow` to one is accepted only from the suit of the `Allow`'s
+/// trajectory, and nothing extends that take once the suit is assigned to a
+/// later trajectory. Without a `one-user:` line, that is; with one, every
+/// trajectory shares its suit. Each driver needs a `driver:` line.
+///
+/// At most one user may send `users-assigned-to-trajectory`.
 final class SenderTable {
   SenderTable._(
     this.bytes,
@@ -185,6 +193,7 @@ final class SenderTable {
     this._once,
     this._driverOf,
     this._driverReads,
+    this._suitDrivers,
   );
 
   /// The table as it was read, which the `started` entry holds.
@@ -213,6 +222,9 @@ final class SenderTable {
   /// The kinds each driver's users may `get` on its trajectories.
   final Map<DriverName, Set<SenderWritableKind>> _driverReads;
 
+  /// The drivers a `suit-driver:` line names.
+  final Set<DriverName> _suitDrivers;
+
   static const _attachingLabel = 'attaching:';
   static const _readsLabel = 'reads:';
   static const _oneUserLabel = 'one-user:';
@@ -220,6 +232,7 @@ final class SenderTable {
   static const _onceLabel = 'once:';
   static const _driverLabel = 'driver:';
   static const _driverReadsLabel = 'driver-reads:';
+  static const _suitDriverLabel = 'suit-driver:';
 
   /// The `-` in an `extends:` line: the kind may be a root.
   static const _root = '-';
@@ -266,6 +279,8 @@ final class SenderTable {
     final driverOf = <UserId, DriverUser>{};
     final driverReads = <DriverName, Set<SenderWritableKind>>{};
     final driverReadsLine = <DriverName, int>{};
+    final suitDriverLine = <DriverName, int>{};
+    UserId? assigner;
     final lines = utf8.decode(bytes).split('\n');
     for (var n = 0; n < lines.length; n++) {
       final words = lines[n].trim().split(RegExp(r'\s+'));
@@ -401,6 +416,16 @@ final class SenderTable {
         driverReadsLine[driver] ??= n + 1;
         continue;
       }
+      if (words.first == _suitDriverLabel) {
+        for (final word in words.skip(1)) {
+          final driver = DriverName.parse(word);
+          if (driver == null) {
+            throw FormatException('line ${n + 1}: $word is not a driver');
+          }
+          suitDriverLine[driver] ??= n + 1;
+        }
+        continue;
+      }
       if (words.first == _onceLabel) {
         for (final word in words.skip(1)) {
           final kind = _writable(word, n + 1);
@@ -416,11 +441,25 @@ final class SenderTable {
         throw FormatException('line ${n + 1}: no user ${words.first}');
       }
       for (final word in words.skip(1)) {
-        (kinds[user] ??= {}).add(_writable(word, n + 1));
+        final kind = _writable(word, n + 1);
+        // Assigning a suit is what lets a suit driver's user take, so one
+        // user alone may do it.
+        if (OwnershipKind.of(kind) == OwnershipKind.usersAssignedToTrajectory) {
+          if (assigner != null && assigner != user) {
+            throw FormatException('line ${n + 1}: a second user sends $word');
+          }
+          assigner = user;
+        }
+        (kinds[user] ??= {}).add(kind);
       }
     }
     final drivers = {for (final u in driverOf.values) u.driver};
     for (final MapEntry(key: driver, value: line) in driverReadsLine.entries) {
+      if (!drivers.contains(driver)) {
+        throw FormatException('line $line: no driver: line names $driver');
+      }
+    }
+    for (final MapEntry(key: driver, value: line) in suitDriverLine.entries) {
       if (!drivers.contains(driver)) {
         throw FormatException('line $line: no driver: line names $driver');
       }
@@ -437,6 +476,7 @@ final class SenderTable {
       once,
       driverOf,
       driverReads,
+      suitDriverLine.keys.toSet(),
     );
   }
 
@@ -481,6 +521,12 @@ final class SenderTable {
 
   /// Whether the logbook holds one entry of [kind] at most.
   bool once(Kind kind) => _once.contains(kind);
+
+  /// Whether a take of an `Allow` to [driver] must come from its
+  /// trajectory's suit: a `suit-driver:` line names [driver], and no
+  /// `one-user:` line has every trajectory share its suit.
+  bool takesBySuitOnly(DriverName driver) =>
+      _oneUser == null && _suitDrivers.contains(driver);
 }
 
 /// What an `extends:` line lets a kind follow: entries of [previous], and,
@@ -1250,10 +1296,44 @@ final class LogbookService {
       if (!stillTheDrivers) {
         return const RefusedWithoutDetail(.notAUserOfTheDriver);
       }
+      if (_refuseHandedOnSuit(chain, user) case final refusal?) return refusal;
       return _refuseDriverProcess(user, process);
     }
     if (flightDirector && !stillTheDrivers) return null;
     return const RefusedWithoutDetail(.notOwner);
+  }
+
+  /// Why [user], the suit that took [chain], may no longer extend it: a
+  /// suit driver's take ends with its suit's assignment, once the suit is
+  /// assigned to a later trajectory. Null when it may, or the rule is off
+  /// for its driver. That trajectory can only be assigned once [chain]'s has
+  /// closed or its mission ended, which is the reason given. A lost later
+  /// assignment is held by the hole check every extension makes: nothing on
+  /// [chain] can come after it, since this refuses what would.
+  WriteRefusal? _refuseHandedOnSuit(_DecisionChain chain, UserId user) {
+    final driver = chain.driver;
+    if (driver == null || !_senders.takesBySuitOnly(driver)) return null;
+    final _Trajectory trajectory;
+    switch (chain.trajectoryOwner) {
+      case _OwnedByTrajectory(trajectory: final owner):
+        trajectory = owner;
+      case _OwnerUnread(:final hole):
+        return RefusedHole(hole);
+      case _NoTrajectory():
+        return null;
+    }
+    if (_open(trajectory) || !_handedOn(trajectory, user)) return null;
+    return _endedMissions.contains(trajectory.mission)
+        ? RefusedMissionEnded(trajectory.mission.asObjectId)
+        : RefusedTrajectoryClosed(trajectory.id.asObjectId);
+  }
+
+  /// Whether [suit] is assigned to a trajectory later than [trajectory].
+  bool _handedOn(_Trajectory trajectory, UserId suit) {
+    final assigned = _position[trajectory.assignment]!;
+    return _trajectories.values.any(
+      (later) => later.suit == suit && _position[later.assignment]! > assigned,
+    );
   }
 
   /// Why [user] may not take with a `take` naming [previous] and carrying
@@ -1307,6 +1387,10 @@ final class LogbookService {
         }
         if (_closedTrajectories.contains(trajectory.id)) {
           return RefusedTrajectoryClosed(trajectory.id.asObjectId);
+        }
+        if (_senders.takesBySuitOnly(allow.driver) &&
+            (trajectory.suit != user || _handedOn(trajectory, user))) {
+          return const RefusedWithoutDetail(.notOwner);
         }
       case _OwnerUnread(:final hole):
         return RefusedHole(hole);
@@ -2177,7 +2261,7 @@ T? _readRecordedJson<T>(Uint8List body, T? Function(JsonObject json) read) {
 
 /// A trajectory as its `users-assigned-to-trajectory` entry handed it
 /// out: its id, its mission, the one user who may extend its chains, and the
-/// user that wears its suit. A user that could not be found is null, and
+/// user assigned as its suit. A user that could not be found is null, and
 /// matches no sender.
 final class _Trajectory {
   _Trajectory(this.id, this.mission, this.assignment, this.names);
