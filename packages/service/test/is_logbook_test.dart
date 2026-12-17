@@ -110,6 +110,7 @@ void main() {
   });
 
   for (final package in [
+    'checked_json',
     'is_driver_version_check',
     'is_logbook_vocabulary',
     'is_unix_socket_user_check',

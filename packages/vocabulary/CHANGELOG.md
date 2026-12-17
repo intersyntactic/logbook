@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.0
+
+Breaking.
+
+- **`Kind.airlockDecisionOnAction` is now
+  `Kind.flightDirectorDecisionOnAction`**, the kind
+  `flight-director-decision-on-action`. `airlock-decision-on-action` is no
+  longer a kind this package knows, and there is no alias.
+
 ## 0.10.0
 
 - **Renamed from `is_logbook_format`.** The code is 0.9.0's. To move, in

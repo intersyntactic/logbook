@@ -45,8 +45,8 @@
 /// [SenderTable]). Who owns what is read back from the logbook on every
 /// start, so a restart refuses exactly what the live service did.
 ///
-/// The airlock dispatches through the logbook. A
-/// [Kind.airlockDecisionOnAction] is a root that attaches, by itself, to the
+/// The flight director dispatches through the logbook. A
+/// [Kind.flightDirectorDecisionOnAction] is a root that attaches, by itself, to the
 /// entry its body names: it joins that entry's trajectory, and is its only
 /// decision (a second is refused `decided-again <id>`). A deny may attach
 /// after the trajectory closes; an `Allow` may not. Until a take, only a user
@@ -74,6 +74,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:checked_json/checked_json.dart';
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_driver_version_check/is_driver_version_check.dart'
     show DriverVersion, DriverVersionExpectedBody, UnitName;
@@ -103,7 +104,7 @@ enum OwnershipKind {
   trajectoryClosed,
 
   /// A decision attaches to the entry its body names, one per entry, and its
-  /// chain is the airlock's to extend.
+  /// chain is the flight director's to extend.
   decisionOnAction,
 
   /// The first extension of an `Allow`, by a user of its driver, after which
@@ -120,7 +121,7 @@ enum OwnershipKind {
     usersAssignedUids => Kind.usersAssignedUids,
     missionEnded => Kind.missionEnded,
     trajectoryClosed => Kind.trajectoryClosed,
-    decisionOnAction => Kind.airlockDecisionOnAction,
+    decisionOnAction => Kind.flightDirectorDecisionOnAction,
     take => Kind.take,
     driverVersionExpected => Kind.driverVersionExpected,
   };
@@ -1205,7 +1206,7 @@ final class LogbookService {
   /// that is not a take; null when it may. Another decision on it
   /// ([decides]) is a second decision on its proposal.
   ///
-  /// Until a take, the chain is the airlock's: any user the sender table in
+  /// Until a take, the chain is the flight director's: any user the sender table in
   /// force lets send a decision, which a restart can read back where it
   /// cannot read who sent one. Its [firstExtension] of an `Allow` ends it
   /// untaken, so it is accepted only once no take can be: the trajectory
@@ -1215,7 +1216,7 @@ final class LogbookService {
   /// After a take, the chain is the taking user's, written by its live
   /// driver process (see [_refuseDriverProcess]). Once no `driver:` line
   /// gives that user the chain's driver, the user may write nothing, and the
-  /// airlock may end the take. A trajectory closing never freezes the chain,
+  /// flight director may end the take. A trajectory closing never freezes the chain,
   /// so whatever began can report.
   WriteRefusal? _extendDecision(
     UserId user,
@@ -1225,10 +1226,13 @@ final class LogbookService {
     required _SenderProcess process,
   }) {
     if (decides) return RefusedDecidedAgain(chain.proposal);
-    final airlock = _senders.allows(user, OwnershipKind.decisionOnAction.kind);
+    final flightDirector = _senders.allows(
+      user,
+      OwnershipKind.decisionOnAction.kind,
+    );
     final taken = chain.taken;
     if (taken == null) {
-      if (!airlock) return const RefusedWithoutDetail(.notOwner);
+      if (!flightDirector) return const RefusedWithoutDetail(.notOwner);
       if (chain.allow case final allow? when firstExtension) {
         final ended = switch (chain.trajectoryOwner) {
           _OwnedByTrajectory(:final trajectory) => !_open(trajectory),
@@ -1248,7 +1252,7 @@ final class LogbookService {
       }
       return _refuseDriverProcess(user, process);
     }
-    if (airlock && !stillTheDrivers) return null;
+    if (flightDirector && !stillTheDrivers) return null;
     return const RefusedWithoutDetail(.notOwner);
   }
 
@@ -2123,10 +2127,7 @@ final class _TrajectoryId extends Sha256Name {
   /// whose `trajectory` is a trajectory id. The rest of the body is the
   /// docking station's to read. Null when it names none.
   static _TrajectoryId? trajectoryClosedIn(Uint8List body) =>
-      switch (_json(body)) {
-        {'trajectory': final String trajectory} => parse(trajectory),
-        _ => null,
-      };
+      _readRecordedJson(body, (json) => parse(json.string('trajectory')));
 }
 
 /// The id of a mission, which a `mission-ended` closes.
@@ -2144,16 +2145,31 @@ final class _MissionId extends Sha256Name {
   /// The mission a `mission-ended` entry's [body] names: a JSON object whose
   /// `mission` is a mission id. The rest of the body is the docking
   /// station's to read. Null when it names none.
-  static _MissionId? missionEndedIn(Uint8List body) => switch (_json(body)) {
-    {'mission': final String mission} => parse(mission),
-    _ => null,
-  };
+  static _MissionId? missionEndedIn(Uint8List body) =>
+      _readRecordedJson(body, (json) => parse(json.string('mission')));
 }
 
-/// [body] as JSON, or null when it is not.
-Object? _json(Uint8List body) {
+/// What [read] makes of [body] as a JSON object, or null when [body] is not
+/// one or [read] refuses it. `JsonObject.decode` also refuses a key named
+/// twice, so the logbook never acts on one value of a field while another
+/// reader of the same entry refuses it.
+T? _readJson<T>(Uint8List body, T? Function(JsonObject json) read) {
   try {
-    return jsonDecode(utf8.decode(body));
+    return read(JsonObject.decode(utf8.decode(body)));
+  } on FormatException {
+    return null;
+  }
+}
+
+/// [_readJson] for a body that records something already done, whose other
+/// fields are the docking station's and may carry a person's text: a lone
+/// surrogate or noncharacter there becomes U+FFFD rather than refusing the
+/// close. A key named twice is still refused.
+T? _readRecordedJson<T>(Uint8List body, T? Function(JsonObject json) read) {
+  try {
+    return read(
+      JsonObject.decodeReplacingNonInterchangeCharacters(utf8.decode(body)),
+    );
   } on FormatException {
     return null;
   }
@@ -2225,7 +2241,7 @@ final class _ServiceChain extends _ChainOwner {
   const _ServiceChain();
 }
 
-/// The chain a decision on [proposal] starts: the airlock's to extend until
+/// The chain a decision on [proposal] starts: the flight director's to extend until
 /// a take, whatever [trajectoryOwner] says, and the taking user's after. It
 /// belongs to the trajectory of [proposal]'s chain, as [trajectoryOwner]. An
 /// `Allow` is its [allow], naming the driver it is addressed to; a deny's is
@@ -2271,26 +2287,19 @@ final class _UsersAssignedUids {
     }),
   );
 
-  static _UsersAssignedUids? parse(Uint8List body) {
-    final json = _json(body);
-    if (json
-        case {
-          'assignment': final String assignment,
-          'loopUser': final int loopUser,
-          'suit': final int suit,
-        }
-        when json.length == 3) {
-      return switch ((
-        ObjectId.parse(assignment),
-        UserId.parse(loopUser),
-        UserId.parse(suit),
+  static _UsersAssignedUids? parse(Uint8List body) => _readJson(
+    body,
+    (json) => json.strictly(
+      (r) => switch ((
+        ObjectId.parse(r.string('assignment')),
+        UserId.parse(r.integer('loopUser')),
+        UserId.parse(r.integer('suit')),
       )) {
         (final a?, final l?, final s?) => _UsersAssignedUids(a, l, s),
         _ => null,
-      };
-    }
-    return null;
-  }
+      },
+    ),
+  );
 }
 
 /// A `users-assigned-to-trajectory` entry's body, read strictly: exactly
@@ -2307,18 +2316,14 @@ final class _UsersAssigned {
   /// A user's name or uid, never one `id` could read as an option.
   static final _user = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9._-]*$');
 
-  static _UsersAssigned? parse(Uint8List body) {
-    final json = _json(body);
-    if (json
-        case {
-          'trajectory': final String trajectory,
-          'mission': final String mission,
-          'loopUser': final String loopUser,
-          'suit': final String suit,
-        }
-        when json.length == 4 &&
-            _user.hasMatch(loopUser) &&
-            _user.hasMatch(suit)) {
+  static _UsersAssigned? parse(Uint8List body) => _readJson(
+    body,
+    (json) => json.strictly((r) {
+      final trajectory = r.string('trajectory');
+      final mission = r.string('mission');
+      final loopUser = r.string('loopUser');
+      final suit = r.string('suit');
+      if (!_user.hasMatch(loopUser) || !_user.hasMatch(suit)) return null;
       return switch ((
         _TrajectoryId.parse(trajectory),
         _MissionId.parse(mission),
@@ -2328,9 +2333,8 @@ final class _UsersAssigned {
         (final t?, final m?, final l?, final s?) => _UsersAssigned(t, m, l, s),
         _ => null,
       };
-    }
-    return null;
-  }
+    }),
+  );
 }
 
 /// What follows an entry's two header lines.

@@ -12,7 +12,7 @@ void main() {
 
   test('the new kinds parse as kinds a sender may write', () {
     for (final k in [
-      Kind.airlockDecisionOnAction,
+      Kind.flightDirectorDecisionOnAction,
       Kind.take,
       Kind.outcomeOfProposedAction,
       Kind.driverVersionExpected,

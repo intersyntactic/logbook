@@ -226,7 +226,7 @@ enum RefusalWithoutDetail {
   /// A take that arrived after its decision's `valid-until`.
   expired('expired'),
 
-  /// The airlock's own expiry of an untaken `Allow`, sent before its
+  /// The flight director's own expiry of an untaken `Allow`, sent before its
   /// `valid-until`.
   notYet('not-yet'),
 
@@ -242,13 +242,13 @@ enum RefusalWithoutDetail {
   /// A take from a process whose driver version is not the expected one.
   wrongVersion('wrong-version'),
 
-  /// An `airlock-decision-on-action` whose body is not a `DecisionBody`.
+  /// A `flight-director-decision-on-action` whose body is not a `DecisionBody`.
   decisionBody('decision-body'),
 
   /// An `outcome-of-proposed-action` sent as a chain's root.
   outcomeNotRoot('outcome-not-root'),
 
-  /// An `airlock-decision-on-action` that names a previous entry on a
+  /// A `flight-director-decision-on-action` that names a previous entry on a
   /// chain that is not a decision's.
   decisionNotRoot('decision-not-root'),
 

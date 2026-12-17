@@ -81,8 +81,8 @@ final class DenyHead extends DecisionHead {
   static const deny = DenyHead._();
 }
 
-/// The body of an [Kind.airlockDecisionOnAction] entry: the proposal it
-/// attaches to, its [DecisionHead], an empty line, and the airlock's own
+/// The body of an [Kind.flightDirectorDecisionOnAction] entry: the proposal it
+/// attaches to, its [DecisionHead], an empty line, and the flight director's own
 /// bytes after it.
 final class DecisionBody {
   const DecisionBody._(this.proposal, this.head, this.rest);
@@ -93,7 +93,7 @@ final class DecisionBody {
   final ObjectId proposal;
   final DecisionHead head;
 
-  /// The airlock's bytes after the head's empty line, which the logbook
+  /// The flight director's bytes after the head's empty line, which the logbook
   /// never reads; an unmodifiable copy.
   final Uint8List rest;
 
@@ -176,7 +176,7 @@ final class DecisionBody {
 
 /// The body of a [Kind.driverProcessServing] or [Kind.driverProcessStopped]
 /// entry: `driver <name>`, the driver the entry speaks for, then the
-/// airlock API's lines, which the logbook never reads. For a suit's driver
+/// flight director's lines, which the logbook never reads. For a suit's driver
 /// it is the driver derived from the suit, so the logbook checks the
 /// sender against the sender table without knowing suits.
 final class DriverHeadedBody {
