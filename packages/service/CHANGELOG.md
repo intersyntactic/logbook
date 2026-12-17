@@ -3,15 +3,19 @@
 ## 0.17.2
 
 - **A `suit-driver: <driver>=<suit> …` sender-table line**, naming the suit
-  each driver works in. An `Allow` to such a driver is taken only when its
-  trajectory's suit is the driver's (`refused not-owner` otherwise). Once
-  the driver's suit is assigned to a later trajectory, nothing more
-  extends a take on the earlier one (`refused trajectory-closed <id>` or
-  `mission-ended <id>`), and the take no longer keeps that trajectory's
-  `driver-reads:` grant open. A take may still finish after its trajectory
-  closes, until then. With any such line, a table that lets a second user
-  send `users-assigned-to-trajectory` is refused at start. A table without
-  the line behaves as 0.17.1's.
+  each driver works in. A table without the line behaves as 0.17.1's.
+  - An `Allow` to such a driver is taken only when its trajectory's suit
+    is the driver's (`refused not-owner` otherwise).
+  - A take may still finish after its trajectory closes, until the
+    driver's suit is a later trajectory's suit. Then nothing more from the
+    driver extends it (`refused trajectory-closed <id>` or
+    `mission-ended <id>`), it no longer keeps that trajectory's
+    `driver-reads:` grant open, and the flight director may end it, as it
+    may a take whose user lost its driver. When the trajectory is in lost
+    bytes, so whether its suit is a later one's cannot be known, the hole
+    holds the driver and the flight director alike until it heals.
+  - With any such line, a table that lets a second user send
+    `users-assigned-to-trajectory` is refused at start.
 
 ## 0.17.1
 

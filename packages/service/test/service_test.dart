@@ -4344,14 +4344,14 @@ void main() {
       });
 
       group('a file driver re-running a take', () {
-        late String a, t, onA, untaken;
+        late String a, assignedA, t, onA, untaken;
 
         /// Trajectory a, assigned the suit, with a take of a files Allow
         /// that lists a model-request on a, and a closes.
         setUp(() async {
           ok(await sendAs(flightDirector, closed(trajectory)));
           a = 'a2' * 32;
-          final assignedA = ok(await sendAs(loop, assigned(a, suit)));
+          assignedA = ok(await sendAs(loop, assigned(a, suit)));
           final p = ok(await sendAs(loop, 'proposed\n$assignedA\nread'));
           onA = ok(await sendAs(loop, 'model-request\n$p\nread these'));
           final d = ok(
@@ -4366,34 +4366,66 @@ void main() {
           pid = 101;
         });
 
-        test('reports on a closed trajectory while the suit is assigned to '
-            'no later one', () async {
-          // The open take keeps a's reads its driver's.
+        test('reports on a closed trajectory while its suit is no later '
+            "trajectory's", () async {
+          // The open take keeps a's reads its driver's, and the take its.
           expect(await getsAs(files, onA), isTrue);
+          expect(
+            await sendAs(flightDirector, outcome(t, 'nothing ran')),
+            'refused not-owner',
+          );
           final o = ok(await sendAs(files, outcome(t, 'stopped partway')));
           ok(await sendAs(files, outcome(o, 'and more')));
         });
 
-        test('writes nothing more for it once the suit is assigned to a later '
-            'trajectory', () async {
+        test('writes nothing more for it once its suit is a later '
+            "trajectory's", () async {
           expect(await getsAs(files, onA), isTrue);
           ok(await sendAs(loop, assigned('a3' * 32, suit)));
           expect(
             await sendAs(files, outcome(t, 'read the new files')),
             'refused trajectory-closed $a',
           );
-          // Its suit is b's now, so a's Allows are not its driver's to take.
+          // Its suit is the later trajectory's now, so a's Allows are not its
+          // driver's to take.
           expect(
             await sendAs(files, take(untaken, files, nonce: '2')),
             'refused not-owner',
           );
           // Nor does the take hold the earlier trajectory's reads open.
           expect(await getsAs(files, onA), isFalse);
+          // The flight director answers the proposal instead.
+          ok(await sendAs(flightDirector, outcome(t, 'may have run')));
           await startWith(suitTable);
           expect(
             await sendAs(files, outcome(t, 'read the new files')),
             'refused trajectory-closed $a',
           );
+        });
+
+        test('a lost assignment of its own trajectory holds the take for '
+            'everyone until it heals', () async {
+          File(
+            '${dir.path}/objects/${assignedA.substring(0, 2)}/'
+            '${assignedA.substring(2)}',
+          ).deleteSync();
+          await startWith(suitTable);
+          expect(
+            await sendAs(files, outcome(t, 'ran it')),
+            'refused hole $assignedA',
+          );
+          expect(
+            await sendAs(flightDirector, outcome(t, 'may have run')),
+            'refused hole $assignedA',
+          );
+          ok(await sendAs(loop, assigned(a, suit)));
+          // Healed: a closed, its suit no later trajectory's, so the
+          // driver reports and the flight director may not.
+          expect(
+            await sendAs(flightDirector, outcome(t, 'may have run')),
+            'refused not-owner',
+          );
+          ok(await sendAs(files, outcome(t, 'ran it')));
         });
 
         test('a lost later assignment holds the take until it heals', () async {
@@ -4415,8 +4447,8 @@ void main() {
         });
       });
 
-      test('a take whose mission ended says so once its suit is assigned '
-          'again', () async {
+      test('a take whose mission ended says so once its suit is a later '
+          "trajectory's", () async {
         await startWith(
           suitTable.replaceFirst('trajectory-closed', 'mission-ended'),
         );
@@ -4476,7 +4508,8 @@ void main() {
           'suit-driver: no/driver=$suit',
           'suit-driver: files',
           'suit-driver: files=$suit=$suit',
-          'suit-driver: files=x',
+          'suit-driver: files=65534',
+          'suit-driver:',
           'suit-driver: files=$suit files=5008',
         ]) {
           expect(

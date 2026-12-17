@@ -29,7 +29,7 @@
 ///
 /// A trajectory's chain is owned. An entry of kind
 /// [Kind.usersAssignedToTrajectory] starts it and names the one user who
-/// may extend it, its loop user, and the user assigned as its suit. No
+/// may extend it, its loop user, and its suit. No
 /// trajectory is assigned twice, and no user is in use by two open
 /// trajectories, unless the table has a `one-user:` line (see
 /// [SenderTable]). Straight after one it accepts, the service writes a
@@ -177,8 +177,8 @@ enum OwnershipKind {
 ///
 /// A line `suit-driver: <driver>=<suit> …` names the suit each of those
 /// drivers works in. An `Allow` to one is taken only when its trajectory's
-/// suit is the driver's, and nothing extends that take once the suit is
-/// assigned to a later trajectory, except under a `one-user:` line, where
+/// suit is the driver's, and nothing extends that take once the suit is a
+/// later trajectory's suit, except under a `one-user:` line, where
 /// every trajectory shares its suit. Each driver needs a `driver:` line.
 /// With such a line, at most one user may send `users-assigned-to-trajectory`.
 final class SenderTable {
@@ -287,11 +287,11 @@ final class SenderTable {
       final words = lines[n].trim().split(RegExp(r'\s+'));
       if (words.first.isEmpty || words.first.startsWith('#')) continue;
       if (words.length < 2) {
-        throw FormatException(
-          words.first == _oneUserLabel
-              ? 'line ${n + 1}: one-user: names one user'
-              : 'line ${n + 1}: ${words.first} has no kinds',
-        );
+        throw FormatException(switch (words.first) {
+          _oneUserLabel => 'line ${n + 1}: one-user: names one user',
+          _suitDriverLabel => 'line ${n + 1}: suit-driver: names no driver',
+          final label => 'line ${n + 1}: $label has no kinds',
+        });
       }
       if (words.first == _attachingLabel) {
         for (final word in words.skip(1)) {
@@ -977,8 +977,8 @@ final class LogbookService {
 
   /// Whether a take of an `Allow` to [driver] on [trajectory] has nothing
   /// after it yet: its driver may still need to read, after close.
-  /// A take its suit can no longer extend, once the suit is assigned to a
-  /// later trajectory, keeps nothing open.
+  /// A take its suit can no longer extend, once the suit is a later
+  /// trajectory's suit, keeps nothing open.
   bool _hasOpenTake(_Trajectory trajectory, DriverName driver) =>
       _openTakes.any(
         (chain) =>
@@ -988,7 +988,8 @@ final class LogbookService {
               _NoTrajectory() || _OwnerUnread() => false,
             } &&
             switch (chain.taken) {
-              _Take() => _refuseHandedOnSuit(chain) == null,
+              _Take() =>
+                _refuseOnceDriversSuitIsALaterTrajectorys(chain) == null,
               null => false,
             },
       );
@@ -1285,8 +1286,10 @@ final class LogbookService {
   /// After a take, the chain is the taking user's, written by its live
   /// driver process (see [_refuseDriverProcess]). Once no `driver:` line
   /// gives that user the chain's driver, the user may write nothing, and the
-  /// flight director may end the take. A trajectory closing never freezes the chain,
-  /// so whatever began can report.
+  /// flight director may end the take; so too once the driver's suit is a
+  /// later trajectory's (see [_refuseOnceDriversSuitIsALaterTrajectorys]).
+  /// Otherwise a trajectory closing never freezes the chain, so whatever
+  /// began can report.
   WriteRefusal? _extendDecision(
     UserId user,
     bool decides,
@@ -1319,22 +1322,37 @@ final class LogbookService {
       if (!stillTheDrivers) {
         return const RefusedWithoutDetail(.notAUserOfTheDriver);
       }
-      if (_refuseHandedOnSuit(chain) case final refusal?) return refusal;
+      if (_refuseOnceDriversSuitIsALaterTrajectorys(chain)
+          case final refusal?) {
+        return refusal;
+      }
       return _refuseDriverProcess(user, process);
     }
-    if (flightDirector && !stillTheDrivers) return null;
+    if (flightDirector) {
+      if (!stillTheDrivers) return null;
+      final takerRefused = _refuseOnceDriversSuitIsALaterTrajectorys(chain);
+      // Lost bytes may heal into a state where the taker reports, so they
+      // hold the flight director as they hold the taker.
+      if (takerRefused is RefusedHole) return takerRefused;
+      if (takerRefused != null) return null;
+    }
     return const RefusedWithoutDetail(.notOwner);
   }
 
   /// Why nothing may extend [chain], a taken decision chain, any longer:
-  /// its driver's suit, as a `suit-driver:` line names it, is assigned to a
-  /// trajectory later than the chain's. Null when it may, or no line names
+  /// its driver's suit, as a `suit-driver:` line names it, is the suit of
+  /// a trajectory later than the chain's. Null when it may, or no line names
   /// the driver. While the chain's trajectory is open the take may finish:
-  /// a suit in use by an open trajectory is assigned to no other. Once it
+  /// a suit in use by an open trajectory is no other trajectory's. Once it
   /// has closed or its mission ended, that is the reason given. A lost
   /// later assignment is held by the hole check every extension makes:
   /// nothing on [chain] can come after it, since this refuses what would.
-  WriteRefusal? _refuseHandedOnSuit(_DecisionChain chain) {
+  /// When the chain's trajectory is in lost bytes, whether its suit is a
+  /// later one's cannot be known, so that hole holds the take, for the
+  /// flight director too, until it heals.
+  WriteRefusal? _refuseOnceDriversSuitIsALaterTrajectorys(
+    _DecisionChain chain,
+  ) {
     final suit = switch (chain.driver) {
       final driver? => _senders.suitOf(driver),
       null => null,
@@ -1349,15 +1367,17 @@ final class LogbookService {
       case _NoTrajectory():
         return null;
     }
-    if (_open(trajectory) || !_handedOn(trajectory, suit)) return null;
+    if (_open(trajectory) || !_isSuitOfALaterTrajectory(trajectory, suit)) {
+      return null;
+    }
     return _endedMissions.contains(trajectory.mission)
         ? RefusedMissionEnded(trajectory.mission.asObjectId)
         : RefusedTrajectoryClosed(trajectory.id.asObjectId);
   }
 
-  /// Whether [suit] is assigned to a trajectory later than [trajectory].
+  /// Whether [suit] is the suit of a trajectory later than [trajectory].
   /// Never under a `one-user:` line, where every trajectory shares its suit.
-  bool _handedOn(_Trajectory trajectory, UserId suit) {
+  bool _isSuitOfALaterTrajectory(_Trajectory trajectory, UserId suit) {
     if (_senders._oneUser != null) return false;
     final assigned = _position[trajectory.assignment]!;
     return _trajectories.values.any(
@@ -1413,7 +1433,8 @@ final class LogbookService {
       case _OwnedByTrajectory(:final trajectory):
         // Ownership first, so only the trajectory's suit is told it closed.
         if (_senders.suitOf(allow.driver) case final suit?
-            when trajectory.suit != suit || _handedOn(trajectory, suit)) {
+            when trajectory.suit != suit ||
+                _isSuitOfALaterTrajectory(trajectory, suit)) {
           return const RefusedWithoutDetail(.notOwner);
         }
         if (_endedMissions.contains(trajectory.mission)) {
@@ -2291,7 +2312,7 @@ T? _readRecordedJson<T>(Uint8List body, T? Function(JsonObject json) read) {
 
 /// A trajectory as its `users-assigned-to-trajectory` entry handed it
 /// out: its id, its mission, the one user who may extend its chains, and the
-/// user assigned as its suit. A user that could not be found is null, and
+/// suit. A user that could not be found is null, and
 /// matches no sender.
 final class _Trajectory {
   _Trajectory(this.id, this.mission, this.assignment, this.names);

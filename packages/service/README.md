@@ -515,7 +515,7 @@ The checks, in order:
    comes before any hole, so only an `Allow` whose own bytes are lost
    answers `hole`.
 6. For a suit driver (below), the trajectory's suit is the driver's, and
-   not since assigned to a later trajectory: `refused not-owner` otherwise.
+   no later trajectory's suit: `refused not-owner` otherwise.
    Then the trajectory is open: `refused trajectory-closed <id>` or
    `mission-ended <id>` otherwise.
 7. The sending process runs in the unit its user's `driver:` line names,
@@ -541,15 +541,15 @@ suit as a user name or uid. The driver's users are its own, not the suit.
 Several lines add up. A driver no `driver:` line names, a suit that is no
 user, or a driver named twice is refused at start, and with any such line,
 so is a table that lets a second user send `users-assigned-to-trajectory`:
-which trajectory a suit is assigned to decides which `Allow`s its driver
-may take.
+which trajectory's suit a user is decides which `Allow`s its driver may
+take.
 
 - An `Allow` to such a driver is taken only when its trajectory's suit is
   the driver's (step 6), so a decision addressed to another suit's driver
   never runs in this suit. A take across assignments was already refused,
-  since a suit is assigned again only after its trajectory ends.
+  since a suit becomes another trajectory's only after its trajectory ends.
 - A take may still finish after its trajectory closes. Once the driver's
-  suit is assigned to a later trajectory, nothing more extends it: `refused
+  suit is a later trajectory's suit, nothing more extends it: `refused
   trajectory-closed <id>`, or `mission-ended <id>`. A driver that found the
   take unfinished would otherwise run it again under the new assignment and
   report the new trajectory's files on the old one. Nor does the take keep
@@ -563,9 +563,12 @@ first still holds.
 After a take, only its user writes on the chain, from its live driver
 process: steps 7 and 8 again, so a second life of the unit can finish a
 dead life's take but never write over a live one's. A closed trajectory
-refuses no outcome of a take. Once no `driver:` line gives the user the
-driver any more, the user is `refused not-a-user-of-the-driver`, and the
-flight director's user may end the take instead. Anyone else is `refused
+refuses no outcome of a take, unless the driver's suit is now a later
+trajectory's (see `suit-driver:` above). Once no `driver:` line gives the
+user the driver any more, the user is `refused not-a-user-of-the-driver`,
+and the flight director's user may end the take instead; so too when the
+driver's suit is a later trajectory's. Lost bytes that keep that from being
+known hold both until they heal. Anyone else is `refused
 not-owner`.
 
 `driver-version-expected` is two lines, `driver <name>` and
