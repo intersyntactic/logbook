@@ -1158,16 +1158,23 @@ void main() {
           '{"mission":"${mission1.toUpperCase()}"}',
           '{"mission":"b1"}',
           '{"mission":1}',
+          '{"mission":"$mission1","mission":"$mission2"}',
           '["mission"]',
           'not json',
         ]) {
           expect(await end(mission1, body: bad), 'refused mission-ended-body');
         }
-        // The rest of the body is the docking station's to read.
+        // The rest of the body is the docking station's to read, even with a
+        // character a JSON string may not hold.
         final a = ok(
           await send(socket, usersAssigned(trajectory1, mission1, me, '9001')),
         );
-        ok(await end(mission1, body: '{"mission":"$mission1","new":[1]}'));
+        ok(
+          await end(
+            mission1,
+            body: '{"mission":"$mission1","new":[1],"reason":"\\uffff"}',
+          ),
+        );
         expect(
           await send(socket, 'turn\n$a\nx'),
           'refused mission-ended $mission1',
@@ -1257,6 +1264,7 @@ void main() {
           '{"trajectory":"${trajectory1.toUpperCase()}"}',
           '{"trajectory":"a1"}',
           '{"trajectory":1}',
+          '{"trajectory":"$trajectory1","trajectory":"$trajectory2"}',
           '{"mission":"$mission1"}',
           '["trajectory"]',
           'not json',
@@ -1267,7 +1275,12 @@ void main() {
             reason: bad,
           );
         }
-        ok(await close(trajectory1, body: '{"trajectory":"$trajectory1"}'));
+        ok(
+          await close(
+            trajectory1,
+            body: '{"trajectory":"$trajectory1","reason":"\\ud800"}',
+          ),
+        );
       },
     );
 

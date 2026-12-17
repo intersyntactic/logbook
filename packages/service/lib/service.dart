@@ -2127,7 +2127,7 @@ final class _TrajectoryId extends Sha256Name {
   /// whose `trajectory` is a trajectory id. The rest of the body is the
   /// docking station's to read. Null when it names none.
   static _TrajectoryId? trajectoryClosedIn(Uint8List body) =>
-      _readJson(body, (json) => parse(json.string('trajectory')));
+      _readRecordedJson(body, (json) => parse(json.string('trajectory')));
 }
 
 /// The id of a mission, which a `mission-ended` closes.
@@ -2146,7 +2146,7 @@ final class _MissionId extends Sha256Name {
   /// `mission` is a mission id. The rest of the body is the docking
   /// station's to read. Null when it names none.
   static _MissionId? missionEndedIn(Uint8List body) =>
-      _readJson(body, (json) => parse(json.string('mission')));
+      _readRecordedJson(body, (json) => parse(json.string('mission')));
 }
 
 /// What [read] makes of [body] as a JSON object, or null when [body] is not
@@ -2156,6 +2156,20 @@ final class _MissionId extends Sha256Name {
 T? _readJson<T>(Uint8List body, T? Function(JsonObject json) read) {
   try {
     return read(JsonObject.decode(utf8.decode(body)));
+  } on FormatException {
+    return null;
+  }
+}
+
+/// [_readJson] for a body that records something already done, whose other
+/// fields are the docking station's and may carry a person's text: a lone
+/// surrogate or noncharacter there becomes U+FFFD rather than refusing the
+/// close. A key named twice is still refused.
+T? _readRecordedJson<T>(Uint8List body, T? Function(JsonObject json) read) {
+  try {
+    return read(
+      JsonObject.decodeReplacingNonInterchangeCharacters(utf8.decode(body)),
+    );
   } on FormatException {
     return null;
   }
