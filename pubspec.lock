@@ -45,10 +45,10 @@ packages:
     dependency: transitive
     description:
       name: checked_json
-      sha256: "6badb435661b299a362fac8635db279798c823c8dfbf80cdc5ead46fcdd080eb"
+      sha256: "15c3884f6bc7517623f53cfc4c37f9038b2955a8dac732eaa28ecc5231b339de"
       url: "https://pub.dev"
     source: hosted
-    version: "0.7.5"
+    version: "0.7.6"
   cli_config:
     dependency: transitive
     description:
