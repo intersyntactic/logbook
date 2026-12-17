@@ -279,9 +279,7 @@ nothing:
   must be that user (`not-one-user <user>` otherwise), and those
   trajectories may all share it. A trajectory still open from before the
   line, with other users, keeps them to itself: while it is open, the one
-  user is refused `in-use` if it holds either role there. At most one
-  user may send `users-assigned-to-trajectory`: a table that gives it to
-  a second is refused at start. Everything else holds: only the
+  user is refused `in-use` if it holds either role there. Everything else holds: only the
   loop user extends a chain, and an ended mission or closed trajectory
   still closes it. Since the line is in the table, every `started` entry
   records that the logbook ran this way. Without the line, the checks are
@@ -516,10 +514,10 @@ The checks, in order:
 5. The logbook's clock is not past `valid-until` (`refused expired`). This
    comes before any hole, so only an `Allow` whose own bytes are lost
    answers `hole`.
-6. The trajectory is open: `refused trajectory-closed <id>` or
-   `mission-ended <id>` otherwise. For a suit driver (below), the sender is
-   also the trajectory's suit, not since assigned to a later trajectory:
-   `refused not-owner` otherwise.
+6. For a suit driver (below), the trajectory's suit is the driver's, and
+   not since assigned to a later trajectory: `refused not-owner` otherwise.
+   Then the trajectory is open: `refused trajectory-closed <id>` or
+   `mission-ended <id>` otherwise.
 7. The sending process runs in the unit its user's `driver:` line names,
    read from the kernel (its pidfd, then its cgroup, then the pidfd again).
    Unreadable, elsewhere, or ended since it sent: `refused
@@ -533,19 +531,34 @@ The checks, in order:
    names, read from its version slice: `refused wrong-version` otherwise,
    and when no version is expected.
 
-A sender-table line `suit-driver: <drivers>` names drivers whose users are
-suits, by the first word of their `driver:` lines; several lines add up, and
-a driver no `driver:` line names is refused at start. A suit is
-assigned to one open trajectory at a time, so a take of an `Allow` to a suit driver comes only
-from that trajectory's suit (step 6). Its run may still finish after the
-trajectory closes, but once the suit is assigned to a later trajectory,
-nothing more extends the take: `refused trajectory-closed <id>`, or
-`mission-ended <id>`, since a suit is handed on only after its trajectory
-ends. A run the suit's driver found half done under its new assignment would
-otherwise report what it saw of the new trajectory's files on the old one. A driver
-the line leaves off keeps the rules above, so a deploy whose drivers serve
-suits checks its table names them all. A `one-user:` line turns the rule
-off, since every trajectory then shares the one suit.
+A sender-table line `suit-driver: <driver>=<suit> …` names the suit each
+driver works in: the driver by the first word of its `driver:` line, the
+suit as a user name or uid. The driver's users are its own, not the suit.
+
+    driver: file-driver-suit-3 file-driver-suit-3=file-driver@suit-3.service
+    suit-driver: file-driver-suit-3=suit-3
+
+Several lines add up. A driver no `driver:` line names, a suit that is no
+user, or a driver named twice is refused at start, and with any such line,
+so is a table that lets a second user send `users-assigned-to-trajectory`:
+which trajectory a suit is assigned to decides which `Allow`s its driver
+may take.
+
+- An `Allow` to such a driver is taken only when its trajectory's suit is
+  the driver's (step 6), so a decision addressed to another suit's driver
+  never runs in this suit. A take across assignments was already refused,
+  since a suit is assigned again only after its trajectory ends.
+- A take may still finish after its trajectory closes. Once the driver's
+  suit is assigned to a later trajectory, nothing more extends it: `refused
+  trajectory-closed <id>`, or `mission-ended <id>`. A driver that found the
+  take unfinished would otherwise run it again under the new assignment and
+  report the new trajectory's files on the old one. Nor does the take keep
+  the old trajectory's `driver-reads:` grant open any longer.
+
+A driver the line leaves off keeps the rules above, so a deploy whose
+drivers work in suits checks its table names them all. Under a `one-user:`
+line every trajectory shares the one suit, so the second rule is off; the
+first still holds.
 
 After a take, only its user writes on the chain, from its live driver
 process: steps 7 and 8 again, so a second life of the unit can finish a

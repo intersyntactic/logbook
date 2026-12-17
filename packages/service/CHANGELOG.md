@@ -2,15 +2,16 @@
 
 ## 0.17.2
 
-- **A `suit-driver: <drivers>` sender-table line**: a take of an `Allow`
-  to a driver it names is accepted only from the suit of the `Allow`'s
-  trajectory (`refused not-owner` otherwise), and once that suit is
-  assigned to a later trajectory, nothing more extends the take
-  (`refused trajectory-closed <id>` or `mission-ended <id>`). A run may
-  still finish after its trajectory closes. Off under `one-user:`. A table
-  without the line behaves as 0.17.1's.
-- **One user alone may send `users-assigned-to-trajectory`**: a table that
-  gives the kind to a second user is refused at start.
+- **A `suit-driver: <driver>=<suit> …` sender-table line**, naming the suit
+  each driver works in. An `Allow` to such a driver is taken only when its
+  trajectory's suit is the driver's (`refused not-owner` otherwise). Once
+  the driver's suit is assigned to a later trajectory, nothing more
+  extends a take on the earlier one (`refused trajectory-closed <id>` or
+  `mission-ended <id>`), and the take no longer keeps that trajectory's
+  `driver-reads:` grant open. A take may still finish after its trajectory
+  closes, until then. With any such line, a table that lets a second user
+  send `users-assigned-to-trajectory` is refused at start. A table without
+  the line behaves as 0.17.1's.
 
 ## 0.17.1
 

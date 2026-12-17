@@ -4294,7 +4294,12 @@ void main() {
     });
 
     group('suit drivers', () {
-      const suitTable = '${table}suit-driver: files\n';
+      /// The suit the files driver works in: the set-up trajectory's. The
+      /// driver's own user, files, is not the suit.
+      const suit = 5004;
+      const suitTable =
+          '${table}suit-driver: files=$suit\n'
+          'driver-reads: files model-request\n';
       String take(String decision, int as, {String nonce = '1'}) =>
           'take\n$decision\nuser $as\nnonce ${nonce * 32}\n';
       String outcome(String after, String what) =>
@@ -4316,94 +4321,127 @@ void main() {
         );
       });
 
-      test('a take of an Allow to a suit driver comes only from the suit of '
-          "the Allow's trajectory", () async {
-        // The set-up trajectory's suit is 5004, not files.
-        final d = ok(await sendAs(flightDirector, allow(proposal, 'files')));
-        expect(await sendAs(files, take(d, files)), 'refused not-owner');
-        // Without the line, any user of the driver takes.
-        await restart();
-        ok(await sendAs(files, take(d, files)));
-      });
-
-      test('the suit takes, and finishes after its trajectory closes, until '
-          'the suit is assigned to a later trajectory', () async {
+      test("an Allow to a suit driver is taken only when its trajectory's "
+          "suit is the driver's", () async {
+        final mine = ok(await sendAs(flightDirector, allow(proposal, 'files')));
+        ok(await sendAs(files, take(mine, files)));
         ok(await sendAs(flightDirector, closed(trajectory)));
-        final a = 'a2' * 32, b = 'a3' * 32;
-        final assignedA = ok(await sendAs(loop, assigned(a, files)));
-        final p1 = ok(await sendAs(loop, 'proposed\n$assignedA\nread'));
-        final p2 = ok(await sendAs(loop, 'proposed\n$p1\nwrite'));
-        final d1 = ok(await sendAs(flightDirector, allow(p1, 'files')));
-        final d2 = ok(await sendAs(flightDirector, allow(p2, 'files')));
-        final t1 = ok(await sendAs(files, take(d1, files)));
-        final t2 = ok(await sendAs(files, take(d2, files, nonce: '2')));
-        final p3 = ok(await sendAs(loop, 'proposed\n$p2\nlate'));
-        final d3 = ok(await sendAs(flightDirector, allow(p3, 'files')));
-        ok(await sendAs(flightDirector, closed(a)));
-        // Closing never freezes the chain: the run still reports.
-        final o1 = ok(await sendAs(files, outcome(t1, 'stopped partway')));
-        ok(await sendAs(files, outcome(o1, 'and more')));
-        // Then the suit is assigned to b, and nothing more is written for a.
-        ok(await sendAs(loop, assigned(b, files)));
-        expect(
-          await sendAs(files, take(d3, files, nonce: '3')),
-          'refused trajectory-closed $a',
+        final elsewhere = 'a2' * 32;
+        final assignedElsewhere = ok(
+          await sendAs(loop, assigned(elsewhere, 5008)),
         );
-        expect(
-          await sendAs(files, outcome(t2, 'read the new files')),
-          'refused trajectory-closed $a',
+        final p = ok(
+          await sendAs(loop, 'proposed\n$assignedElsewhere\nanother suit'),
         );
+        final d = ok(await sendAs(flightDirector, allow(p, 'files')));
+        expect(
+          await sendAs(files, take(d, files, nonce: '2')),
+          'refused not-owner',
+        );
+        // Without the line, the driver takes it.
         await restart();
-        await startWith(suitTable);
-        expect(
-          await sendAs(files, outcome(t2, 'read the new files')),
-          'refused trajectory-closed $a',
-        );
+        ok(await sendAs(files, take(d, files, nonce: '2')));
       });
 
-      test(
-        'a take whose mission ended says so once its suit is handed on',
-        () async {
-          await startWith(
-            suitTable.replaceFirst('trajectory-closed', 'mission-ended'),
+      group('a file driver re-running a take', () {
+        late String a, t, onA, untaken;
+
+        /// Trajectory a, assigned the suit, with a take of a files Allow
+        /// that lists a model-request on a, and a closes.
+        setUp(() async {
+          ok(await sendAs(flightDirector, closed(trajectory)));
+          a = 'a2' * 32;
+          final assignedA = ok(await sendAs(loop, assigned(a, suit)));
+          final p = ok(await sendAs(loop, 'proposed\n$assignedA\nread'));
+          onA = ok(await sendAs(loop, 'model-request\n$p\nread these'));
+          final d = ok(
+            await sendAs(flightDirector, allow(p, 'files', reads: [onA])),
           );
-          final p = ok(await sendAs(loop, 'proposed\n$request\nread'));
-          final a = ok(await sendAs(flightDirector, allow(p, 'files')));
-          // The set-up trajectory's suit is 5004; a second mission's is files.
-          ok(
-            await sendAs(
-              flightDirector,
-              'mission-ended\n-\n{"mission":"$mission"}',
-            ),
-          );
-          final second = 'b2' * 32, b = 'a3' * 32, c = 'a4' * 32;
-          final assignedB = ok(
-            await sendAs(loop, assigned(b, files, inMission: second)),
-          );
-          final q = ok(await sendAs(loop, 'proposed\n$assignedB\nread'));
-          final d = ok(await sendAs(flightDirector, allow(q, 'files')));
-          final t = ok(await sendAs(files, take(d, files)));
+          t = ok(await sendAs(files, take(d, files)));
+          final q = ok(await sendAs(loop, 'proposed\n$onA\nlater'));
+          untaken = ok(await sendAs(flightDirector, allow(q, 'files')));
+          ok(await sendAs(flightDirector, closed(a)));
+          // The process that took has ended; a new one writes for it.
+          ended.add(pid);
+          pid = 101;
+        });
+
+        test('reports on a closed trajectory while the suit is assigned to '
+            'no later one', () async {
+          // The open take keeps a's reads its driver's.
+          expect(await getsAs(files, onA), isTrue);
+          final o = ok(await sendAs(files, outcome(t, 'stopped partway')));
+          ok(await sendAs(files, outcome(o, 'and more')));
+        });
+
+        test('writes nothing more for it once the suit is assigned to a later '
+            'trajectory', () async {
+          expect(await getsAs(files, onA), isTrue);
+          ok(await sendAs(loop, assigned('a3' * 32, suit)));
           expect(
-            await sendAs(files, take(a, files)),
-            'refused mission-ended $mission',
+            await sendAs(files, outcome(t, 'read the new files')),
+            'refused trajectory-closed $a',
           );
-          ok(
-            await sendAs(
-              flightDirector,
-              'mission-ended\n-\n{"mission":"$second"}',
-            ),
+          // Its suit is b's now, so a's Allows are not its driver's to take.
+          expect(
+            await sendAs(files, take(untaken, files, nonce: '2')),
+            'refused not-owner',
           );
-          ok(await sendAs(loop, assigned(c, files, inMission: 'b3' * 32)));
+          // Nor does the take hold the earlier trajectory's reads open.
+          expect(await getsAs(files, onA), isFalse);
+          await startWith(suitTable);
+          expect(
+            await sendAs(files, outcome(t, 'read the new files')),
+            'refused trajectory-closed $a',
+          );
+        });
+
+        test('a lost later assignment holds the take until it heals', () async {
+          final later = ok(await sendAs(loop, assigned('a3' * 32, suit)));
+          File(
+            '${dir.path}/objects/${later.substring(0, 2)}/'
+            '${later.substring(2)}',
+          ).deleteSync();
+          await startWith(suitTable);
           expect(
             await sendAs(files, outcome(t, 'ran it')),
-            'refused mission-ended $second',
+            'refused hole $later',
           );
-        },
-      );
+          ok(await sendAs(loop, assigned('a3' * 32, suit)));
+          expect(
+            await sendAs(files, outcome(t, 'ran it')),
+            'refused trajectory-closed $a',
+          );
+        });
+      });
+
+      test('a take whose mission ended says so once its suit is assigned '
+          'again', () async {
+        await startWith(
+          suitTable.replaceFirst('trajectory-closed', 'mission-ended'),
+        );
+        final p = ok(await sendAs(loop, 'proposed\n$request\nread'));
+        final d = ok(await sendAs(flightDirector, allow(p, 'files')));
+        final t = ok(await sendAs(files, take(d, files)));
+        ok(
+          await sendAs(
+            flightDirector,
+            'mission-ended\n-\n{"mission":"$mission"}',
+          ),
+        );
+        ok(await sendAs(loop, assigned('a3' * 32, suit, inMission: 'b2' * 32)));
+        expect(
+          await sendAs(files, outcome(t, 'ran it')),
+          'refused mission-ended $mission',
+        );
+      });
 
       test('under one-user:, open trajectories share the suit, and each '
-          "takes its own Allows", () async {
-        await startWith('${suitTable}one-user: $files\n$files proposed\n');
+          'takes its own Allows', () async {
+        await startWith(
+          '${table}suit-driver: files=$files\none-user: $files\n'
+          '$files proposed\n',
+        );
         String both(String id) =>
             'users-assigned-to-trajectory\n-\n'
             '{"trajectory":"$id","mission":"$mission",'
@@ -4419,75 +4457,56 @@ void main() {
         ok(await sendAs(files, outcome(tA, 'ran it')));
       });
 
-      test('a lost assignment after the trajectory\'s holds its suit\'s '
-          'takes until it heals', () async {
-        ok(await sendAs(flightDirector, closed(trajectory)));
-        final a = 'a2' * 32, b = 'a3' * 32;
-        final assignedA = ok(await sendAs(loop, assigned(a, files)));
-        final p = ok(await sendAs(loop, 'proposed\n$assignedA\nread'));
-        final d = ok(await sendAs(flightDirector, allow(p, 'files')));
-        final t = ok(await sendAs(files, take(d, files)));
-        ok(await sendAs(flightDirector, closed(a)));
-        final assignedB = ok(await sendAs(loop, assigned(b, files)));
-        File(
-          '${dir.path}/objects/${assignedB.substring(0, 2)}/'
-          '${assignedB.substring(2)}',
-        ).deleteSync();
-        await startWith(suitTable);
-        expect(
-          await sendAs(files, outcome(t, 'ran it')),
-          'refused hole $assignedB',
-        );
-        ok(await sendAs(loop, assigned(b, files)));
-        expect(
-          await sendAs(files, outcome(t, 'ran it')),
-          'refused trajectory-closed $a',
-        );
-      });
-
-      test('suit-driver: names drivers a driver: line names, and one-user: '
-          'turns it off', () {
+      test('suit-driver: pairs a driver a driver: line names with a suit', () {
         SenderTable parse(String text) => SenderTable.parse(
           bytesOf(text),
           uidOf: (name) => UserId.parse(int.parse(name)),
         );
-        final files = DriverName.parse('files')!;
-        expect(parse(suitTable).takesBySuitOnly(files), isTrue);
-        final both = parse('${table}suit-driver: web\nsuit-driver: files\n');
-        expect(both.takesBySuitOnly(files), isTrue);
-        expect(both.takesBySuitOnly(DriverName.parse('web')!), isTrue);
-        expect(parse(table).takesBySuitOnly(files), isFalse);
-        expect(
-          parse('${suitTable}one-user: $loop\n').takesBySuitOnly(files),
-          isFalse,
+        final filesDriver = DriverName.parse('files')!;
+        final webDriver = DriverName.parse('web')!;
+        expect(parse(suitTable).suitOf(filesDriver), UserId.parse(suit));
+        expect(parse(table).suitOf(filesDriver), isNull);
+        final two = parse(
+          '${table}suit-driver: web=5008\nsuit-driver: files=$suit\n',
         );
-        expect(
-          () => parse('${table}suit-driver: nobody\n'),
-          throwsFormatException,
-        );
-        expect(
-          () => parse('${table}suit-driver: no/driver\n'),
-          throwsFormatException,
-        );
+        expect(two.suitOf(webDriver), UserId.parse(5008));
+        expect(two.suitOf(filesDriver), UserId.parse(suit));
+        for (final bad in [
+          'suit-driver: nobody=$suit',
+          'suit-driver: no/driver=$suit',
+          'suit-driver: files',
+          'suit-driver: files=$suit=$suit',
+          'suit-driver: files=x',
+          'suit-driver: files=$suit files=5008',
+        ]) {
+          expect(
+            () => parse('$table$bad\n'),
+            throwsFormatException,
+            reason: bad,
+          );
+        }
       });
 
-      test('one user alone may send users-assigned-to-trajectory', () {
+      test('with a suit-driver: line, one user alone may send '
+          'users-assigned-to-trajectory', () {
         SenderTable parse(String text) => SenderTable.parse(
           bytesOf(text),
           uidOf: (name) => UserId.parse(int.parse(name)),
         );
         expect(
-          () => parse('$table$other users-assigned-to-trajectory\n'),
+          () => parse('$suitTable$other users-assigned-to-trajectory\n'),
           throwsA(
             isA<FormatException>().having(
               (e) => e.message,
               'message',
-              'line 9: a second user sends users-assigned-to-trajectory',
+              'line 11: a second user sends users-assigned-to-trajectory',
             ),
           ),
         );
-        // The same user on two lines is still one.
-        parse('$table$loop users-assigned-to-trajectory\n');
+        // The same user on two lines is still one, and without the line
+        // a table is read as before.
+        parse('$suitTable$loop users-assigned-to-trajectory\n');
+        parse('$table$other users-assigned-to-trajectory\n');
       });
     });
   });
