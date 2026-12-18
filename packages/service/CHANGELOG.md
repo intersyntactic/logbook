@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.3
+
+- **A `driver-version-expected` may be a root again after a driver's
+  first.** A later root is no longer refused `kind-may-not-be-root`, nor a
+  first one `hole` while a lost entry may be it. Two deploys racing to
+  write a driver's first version both land as roots; the later in the
+  log's order holds. `append_driver_version_expected` no longer reads
+  again on `kind-may-not-be-root`, and when other versions keep getting in
+  first it exits 65, not 75.
+
 ## 0.17.2
 
 - **A `suit-driver: <driver>=<suit> …` sender-table line**, naming the suit

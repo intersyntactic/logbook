@@ -3854,6 +3854,15 @@ void main() {
         );
       });
 
+      test('a second root for a driver lands, and the later holds', () async {
+        // web's first is expectedA, as two deploys racing to write it leave.
+        ok(await sendAs(flightDirector, expectVersion('b' * 40)));
+        final d = await allowed();
+        expect(await sendAs(web, take(d, web)), 'refused wrong-version');
+        running = 'b' * 40;
+        ok(await sendAs(web, take(d, web)));
+      });
+
       test('a take runs the latest version expected for its driver', () async {
         final d = await allowed();
         ok(
@@ -3982,53 +3991,6 @@ void main() {
             reason: previous,
           );
         }
-      });
-
-      test("only a driver's first driver-version-expected is a root, so "
-          'its versions are one chain', () async {
-        // web's first is expectedA: a second root would start another chain.
-        expect(
-          await sendAs(flightDirector, expectVersion('b' * 40)),
-          'refused kind-may-not-be-root',
-        );
-        ok(
-          await sendAs(
-            flightDirector,
-            expectVersion('a' * 40, driver: 'files'),
-          ),
-        );
-        // Read back on start: which drivers have a first version.
-        await restart();
-        for (final driver in ['web', 'files']) {
-          expect(
-            await sendAs(
-              flightDirector,
-              expectVersion('c' * 40, driver: driver),
-            ),
-            'refused kind-may-not-be-root',
-            reason: driver,
-          );
-        }
-      });
-
-      test('a driver with no readable version gets no first one while an '
-          'entry is lost, which may be it', () async {
-        final lost = ok(
-          await sendAs(
-            flightDirector,
-            expectVersion('a' * 40, driver: 'files'),
-          ),
-        );
-        File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
-            .deleteSync();
-        await restart();
-        expect(
-          await sendAs(
-            flightDirector,
-            expectVersion('b' * 40, driver: 'files'),
-          ),
-          'refused hole $lost',
-        );
       });
 
       test('a driver-version-expected is never on a chain its sender '
