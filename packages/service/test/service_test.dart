@@ -3859,6 +3859,9 @@ void main() {
         ok(await sendAs(flightDirector, expectVersion('b' * 40)));
         final d = await allowed();
         expect(await sendAs(web, take(d, web)), 'refused wrong-version');
+        // Read back on start: the later root still holds.
+        await restart();
+        expect(await sendAs(web, take(d, web)), 'refused wrong-version');
         running = 'b' * 40;
         ok(await sendAs(web, take(d, web)));
       });

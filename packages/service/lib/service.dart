@@ -750,7 +750,7 @@ final class LogbookService {
       <DriverName, ({DriverVersion version, ObjectId entry})>{};
 
   /// Each readable `driver-version-expected`, mapped to the driver it names,
-  /// so a driver's versions are one chain that holds no other driver's.
+  /// so a chain of a driver's versions holds no other driver's.
   final _versionDriverOf = <ObjectId, DriverName>{};
 
   /// The decision chains whose take nothing has followed yet.

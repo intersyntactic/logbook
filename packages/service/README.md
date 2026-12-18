@@ -596,8 +596,8 @@ way, run as the user the table lets send the kind, who also needs a
 
 It reads the driver's versions, writes after the newest (writing nothing
 when the newest is this version already) and prints `ok <entry>`. It
-exits 64 on a bad argument, 65 when the logbook refused it or could not
-be read, and 75 when no answer said whether it is in; running it again
+exits 64 on a bad argument, 65 when the logbook refused it, could not
+be read, or other versions got in first every time it tried, and 75 when no answer said whether it is in; running it again
 settles a 75.
 
 The pidfds live in memory, so after a restart a user's first take or write

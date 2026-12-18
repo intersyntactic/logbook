@@ -9,13 +9,14 @@
 ///     --version=SHA-DIGEST the 40-hex commit and 12-hex digest it must run
 ///
 /// It reads the driver's versions from the logbook's start and writes after
-/// the newest, so a driver's versions are one chain and a version can be
-/// expected again after another: a rollback. When the newest already
+/// the newest, so a version can be expected again after another: a
+/// rollback. When the newest already
 /// expects this version, it writes nothing.
 ///
 /// It prints `ok <entry>` and exits 0 when the version is the driver's
 /// newest, written now or already; 64 for a bad argument; 65 when the
-/// logbook refused it or could not be read, saying why; 75 when it was sent
+/// logbook refused it, could not be read, or other versions got in first
+/// every time it tried, saying which; 75 when it was sent
 /// but no answer said whether it is in. Running it again settles a 75: it
 /// reads the newest first, so it never writes the same version twice.
 library;
@@ -90,8 +91,8 @@ final class VersionExpected extends VersionExpectedOutcome {
   final ObjectId entry;
 }
 
-/// Nothing is in: the logbook refused it or could not be read. [why] says
-/// which.
+/// Nothing is in: the logbook refused it, could not be read, or other
+/// versions got in first every time. [why] says which.
 final class VersionNotExpected extends VersionExpectedOutcome {
   const VersionNotExpected(this.why);
 
