@@ -1192,6 +1192,99 @@ void main() {
       );
     });
 
+    group('a hole that may have closed a trajectory', () {
+      /// Deletes the bytes of entry [id], so a restart reads it as a hole.
+      void lose(String id) =>
+          File('${dir.path}/objects/${id.substring(0, 2)}/${id.substring(2)}')
+              .deleteSync();
+
+      Future<void> restart() async {
+        await service.close();
+        service = await start(
+          '$me users-assigned-to-trajectory mission-ended trajectory-closed reply-chunk turn proposed\n$table',
+        );
+      }
+
+      for (final (what, ending, refusal) in [
+        (
+          'its close',
+          'trajectory-closed\n-\n{"event":"${'e0' * 32}","by":"rules",'
+              '"trajectory":"$trajectory1","mission":"$mission1","reading":{}}',
+          'refused trajectory-closed $trajectory1',
+        ),
+        (
+          'its mission\'s end',
+          'mission-ended\n-\n{"event":"${'e0' * 32}","by":"person",'
+              '"mission":"$mission1"}',
+          'refused mission-ended $mission1',
+        ),
+      ]) {
+        test(
+          'holds a new attached chain while the lost entry may be $what',
+          () async {
+            final a = ok(
+              await send(
+                socket,
+                usersAssigned(trajectory1, mission1, me, '9001'),
+              ),
+            );
+            final t = ok(await send(socket, 'turn\n$a\nt'));
+            final lost = ok(await send(socket, ending));
+            lose(lost);
+            await restart();
+            expect(
+              await send(socket, 'reply-chunk\n-\n$a\nx'),
+              'refused hole $lost',
+            );
+            expect(await send(socket, 'turn\n$t\nx'), 'refused hole $lost');
+            // Its bytes again: what it ended is ended.
+            expect(await send(socket, ending), 'ok $lost');
+            expect(await send(socket, 'reply-chunk\n-\n$a\nx'), refusal);
+          },
+        );
+      }
+
+      test('holds every assignment while any hole may be a close', () async {
+        final a = ok(
+          await send(socket, usersAssigned(trajectory1, mission1, me, '9001')),
+        );
+        final t = ok(await send(socket, 'turn\n$a\nt'));
+        lose(t);
+        await restart();
+        final assign = usersAssigned(trajectory2, mission2, '9002', '9003');
+        expect(await send(socket, assign), 'refused hole $t');
+        expect(await send(socket, 'turn\n$a\nt'), 'ok $t');
+        expect(await send(socket, assign), startsWith('ok '));
+      });
+
+      test(
+        'a hole before the trajectory\'s start holds no new chain',
+        () async {
+          final early = ok(
+            await send(
+              socket,
+              usersAssigned(trajectory2, mission2, me, '9002'),
+            ),
+          );
+          final t = ok(await send(socket, 'turn\n$early\nt'));
+          // Closed, so its loop user is free for the next.
+          ok(await close(trajectory2));
+          final a = ok(
+            await send(
+              socket,
+              usersAssigned(trajectory1, mission1, me, '9001'),
+            ),
+          );
+          lose(t);
+          await restart();
+          expect(
+            await send(socket, 'reply-chunk\n-\n$a\nx'),
+            startsWith('ok '),
+          );
+        },
+      );
+    });
+
     test(
       'trajectory-closed closes its trajectory\'s chains, and frees its users',
       () async {

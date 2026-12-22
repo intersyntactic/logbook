@@ -1702,7 +1702,14 @@ final class LogbookService {
     return switch (_trajectoryOwnerAt(start)) {
       _OwnerUnread(:final hole) => RefusedHole(hole),
       _NoTrajectory() => const RefusedWithoutDetail(.parentUnowned),
-      _OwnedByTrajectory(:final trajectory) => _owned(user, trajectory),
+      // A hole after the trajectory's start may be its close or its
+      // mission's end, which no extension check sees for a new chain.
+      _OwnedByTrajectory(:final trajectory) =>
+        _owned(user, trajectory) ??
+            switch (_firstHoleAfter(trajectory.assignment)) {
+              final hole? => RefusedHole(hole),
+              null => null,
+            },
     };
   }
 
@@ -1746,6 +1753,9 @@ final class LogbookService {
     if (_endedMissions.contains(a.mission)) {
       return RefusedMissionEnded(a.mission.asObjectId);
     }
+    // A hole's kind is in its lost bytes: it may be this trajectory's close
+    // or its mission's end, wherever it is.
+    if (_holes.firstOrNull case final hole?) return RefusedHole(hole);
     final loopUser = _uid(a.loopUser);
     if (loopUser == null) return RefusedNoUser(a.loopUser);
     final suit = _uid(a.suit);

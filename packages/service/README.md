@@ -243,6 +243,12 @@ too.
   one start to heal it.
 - A `mission-ended` or `trajectory-closed` after a hole still closes what it
   names.
+- A hole may be a `trajectory-closed` or `mission-ended` whose bytes are
+  lost. So while any hole follows a trajectory's `users-assigned-to-trajectory`,
+  a new attached chain on that trajectory is refused `hole <id>`, as an
+  extension of its chains is, and while any hole is in the logbook, a
+  `users-assigned-to-trajectory` is refused `hole <id>`: the hole may close
+  the trajectory it names, or end its mission.
 
 One old corrupt object freezes every chain older than it until someone
 sends its bytes again or restores it. That is the price of never letting a

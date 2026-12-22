@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.17.4
+
+- **A hole that may have closed a trajectory now holds what could follow
+  the close.** A new attached chain on a trajectory is refused `hole <id>`
+  while any hole follows its assignment, as an extension already was, so a
+  lost `trajectory-closed` or `mission-ended` no longer lets an attached
+  root land on a closed trajectory. A `users-assigned-to-trajectory` is
+  refused `hole <id>` while any hole is in the logbook, since the hole may
+  close the trajectory it names or end its mission.
+
 ## 0.17.3
 
 - **A `driver-version-expected` may be a root again after a driver's
