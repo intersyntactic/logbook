@@ -782,6 +782,23 @@ reader may not see one by one, so a reader timing them can estimate how
 many there are, though never what they say. The mode check sees the mode
 bits, not a POSIX ACL that lets others write.
 
+### How fast it is
+
+Each add writes its bytes, their folder and the entries file out to disk
+one after another, and adds take turns, so one add's time bounds how many
+the logbook takes a second, across every sender. A reader subscribed to
+an entry's kind gets it as its add returns. This measures both, on a
+logbook of its own in a temporary folder, as any user:
+
+    dart run tool/latency_bench.dart [writers] [appends] [interval-ms]
+
+It prints each write's round trip and the time from a write beginning to
+a reader in another process getting it (median, p90, p99, max), and how
+long a new subscription takes to catch up past those entries. It exits 1
+when a write is not `Written` or an entry is missing or seen twice. On a
+Mac (`F_FULLFSYNC`) one writer measured about 15 ms at the median and
+23 ms at p99, and four writers at once about 60 ms at the median.
+
 ## What it imports
 
 `dart:convert`, `dart:io`, `dart:isolate`, `dart:typed_data`,
