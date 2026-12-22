@@ -32,6 +32,12 @@ One directory, which it only ever adds to:
   longer matches). The same bytes are the same object whoever wrote them, so
   two logbooks merge by copying objects in, and an object missing or damaged
   here is restored by copying its file in from another copy of the logbook.
+  Through the service, an object is a whole entry: its kind line, its
+  previous line and its body, hashed together, and that hash is the entry's
+  id. So the same body sent again after a different previous entry is a
+  different object, kept again in full: nothing is shared below the whole
+  entry. To use bytes another entry holds, name that entry by its id rather
+  than copying them.
 - **The entries** in `entries`: one for every `add`, even of bytes already
   kept, each added only once its object is kept and written to disk. An entry says nothing of what the bytes
   are; that is for whoever adds them to write into them. Each entry is three
