@@ -244,14 +244,21 @@ too.
 - A `mission-ended` or `trajectory-closed` after a hole still closes what it
   names.
 - A hole may be a `trajectory-closed` or `mission-ended` whose bytes are
-  lost. So while any hole follows a trajectory's `users-assigned-to-trajectory`,
-  a new attached chain on that trajectory is refused `hole <id>`, as an
-  extension of its chains is, and while any hole is in the logbook, a
-  `users-assigned-to-trajectory` is refused `hole <id>`: the hole may close
-  the trajectory it names, or end its mission.
+  lost. An entry the logbook accepted on a trajectory's chains after a hole
+  shows the hole is neither for that trajectory, since either would have
+  refused it. So a new attached chain on a trajectory is refused
+  `hole <id>` only while a hole follows the latest entry on its chains (its
+  assignment at the earliest). A `users-assigned-to-trajectory` is refused
+  `hole <id>` only while a hole follows the earlier of the entries whose ids
+  are its trajectory and its mission, which the docking station names them
+  by, or while any hole is in the logbook if it lacks either entry.
 
-One old corrupt object freezes every chain older than it until someone
-sends its bytes again or restores it. That is the price of never letting a
+One old corrupt object freezes every chain older than it, every
+trajectory that has written nothing since, and every assignment of a
+trajectory started before it, until someone sends its bytes again or
+restores it. Some holes have no sender, such as the service's own read
+records: restore those by copying the object's file in from another copy
+of the logbook (see What it keeps). That is the price of never letting a
 chain fork.
 
     LOGBOOK_DIR=/var/lib/intersyntactic-logbook \

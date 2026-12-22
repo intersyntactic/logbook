@@ -3,12 +3,15 @@
 ## 0.17.4
 
 - **A hole that may have closed a trajectory now holds what could follow
-  the close.** A new attached chain on a trajectory is refused `hole <id>`
-  while any hole follows its assignment, as an extension already was, so a
-  lost `trajectory-closed` or `mission-ended` no longer lets an attached
-  root land on a closed trajectory. A `users-assigned-to-trajectory` is
-  refused `hole <id>` while any hole is in the logbook, since the hole may
-  close the trajectory it names or end its mission.
+  the close.** A lost `trajectory-closed` or `mission-ended` no longer lets
+  a new attached chain land on a closed trajectory, or a closed trajectory
+  be assigned.
+  - A new attached chain is refused `hole <id>` while a hole follows the
+    latest entry on its trajectory's chains: an entry accepted after a hole
+    shows the hole was not that trajectory's close.
+  - A `users-assigned-to-trajectory` is refused `hole <id>` while a hole
+    follows the entry that started its trajectory or mission, or while any
+    hole is in the logbook if it lacks either entry.
 
 ## 0.17.3
 

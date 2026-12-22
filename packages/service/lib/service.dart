@@ -1479,6 +1479,35 @@ final class LogbookService {
     return _holes.where((hole) => _position[hole]! > after).firstOrNull;
   }
 
+  /// The latest entry on a chain [trajectory] owns, its assignment at the
+  /// earliest. The logbook accepted it, so no hole before it is the
+  /// trajectory's close or its mission's end: either would have refused it.
+  /// A decision's chain is not counted, since a take outlives a close.
+  ObjectId _latestOwnedBy(_Trajectory trajectory) {
+    if (_holes.isEmpty) return trajectory.assignment;
+    final assigned = _position[trajectory.assignment]!;
+    for (var at = _order.length - 1; at >= 0; at--) {
+      final entry = _order[at].entry;
+      if (_position[entry]! <= assigned) break;
+      if (_ownerAt(_chainOf[entry])
+          case _OwnedByTrajectory(trajectory: final owner)
+          when owner.id == trajectory.id) {
+        return entry;
+      }
+    }
+    return trajectory.assignment;
+  }
+
+  /// The earlier of the entries whose ids are [trajectory] and [mission];
+  /// null unless the logbook holds both. The docking station names a
+  /// trajectory or mission by the entry that started it, so its close or
+  /// end comes after that entry; without both, any hole may be one.
+  ObjectId? _earlierNamed(ObjectId trajectory, ObjectId mission) {
+    final (t, m) = (_position[trajectory], _position[mission]);
+    if (t == null || m == null) return null;
+    return t <= m ? trajectory : mission;
+  }
+
   /// Why [process], sent by [user], is not [user]'s live driver process;
   /// null when it is, or may become it. It must be running in the unit
   /// [user]'s `driver:` line names. While the process [user] last wrote from
@@ -1702,11 +1731,11 @@ final class LogbookService {
     return switch (_trajectoryOwnerAt(start)) {
       _OwnerUnread(:final hole) => RefusedHole(hole),
       _NoTrajectory() => const RefusedWithoutDetail(.parentUnowned),
-      // A hole after the trajectory's start may be its close or its
-      // mission's end, which no extension check sees for a new chain.
+      // A hole may be the trajectory's close or its mission's end, which
+      // no extension check sees for a new chain.
       _OwnedByTrajectory(:final trajectory) =>
         _owned(user, trajectory) ??
-            switch (_firstHoleAfter(trajectory.assignment)) {
+            switch (_firstHoleAfter(_latestOwnedBy(trajectory))) {
               final hole? => RefusedHole(hole),
               null => null,
             },
@@ -1754,8 +1783,13 @@ final class LogbookService {
       return RefusedMissionEnded(a.mission.asObjectId);
     }
     // A hole's kind is in its lost bytes: it may be this trajectory's close
-    // or its mission's end, wherever it is.
-    if (_holes.firstOrNull case final hole?) return RefusedHole(hole);
+    // or its mission's end, unless it comes before the entry that names it.
+    if (_firstHoleAfter(
+          _earlierNamed(a.trajectory.asObjectId, a.mission.asObjectId),
+        )
+        case final hole?) {
+      return RefusedHole(hole);
+    }
     final loopUser = _uid(a.loopUser);
     if (loopUser == null) return RefusedNoUser(a.loopUser);
     final suit = _uid(a.suit);

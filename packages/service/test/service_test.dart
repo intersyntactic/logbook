@@ -1244,7 +1244,7 @@ void main() {
         );
       }
 
-      test('holds every assignment while any hole may be a close', () async {
+      test('holds an assignment whose starting entries are not held while any hole may be a close', () async {
         final a = ok(
           await send(socket, usersAssigned(trajectory1, mission1, me, '9001')),
         );
@@ -1255,6 +1255,56 @@ void main() {
         expect(await send(socket, assign), 'refused hole $t');
         expect(await send(socket, 'turn\n$a\nt'), 'ok $t');
         expect(await send(socket, assign), startsWith('ok '));
+      });
+
+      /// Ends a mission no test assigns a trajectory in: an entry that is
+      /// neither a close nor an end of anything a test asks about.
+      String unrelated(String tag) =>
+          'mission-ended\n-\n{"event":"${'e0' * 32}","by":"person",'
+          '"mission":"${tag * 32}"}';
+
+      test('an entry the trajectory wrote after a hole shows it is not its '
+          'close', () async {
+        final a = ok(
+          await send(socket, usersAssigned(trajectory1, mission1, me, '9001')),
+        );
+        final h = ok(await send(socket, unrelated('c1')));
+        ok(await send(socket, 'turn\n$a\nafter the hole'));
+        lose(h);
+        await restart();
+        expect(await send(socket, 'reply-chunk\n-\n$a\nx'), startsWith('ok '));
+      });
+
+      test('an assignment is held only by a hole after the entry that '
+          'started its trajectory or mission', () async {
+        final before = ok(await send(socket, unrelated('c1')));
+        // Stands in for the docking station's admission: its id names both.
+        final started = ok(await send(socket, unrelated('c2')));
+        final after = ok(await send(socket, unrelated('c3')));
+        lose(before);
+        lose(after);
+        await restart();
+        final assign = usersAssigned(started, started, me, '9001');
+        expect(await send(socket, assign), 'refused hole $after');
+        expect(await send(socket, unrelated('c3')), 'ok $after');
+        expect(await send(socket, assign), startsWith('ok '));
+      });
+
+      test('tells a sender that does not own the trajectory not-owner, never '
+          'the hole', () async {
+        final a = ok(
+          await send(
+            socket,
+            usersAssigned(trajectory1, mission1, '9001', '9002'),
+          ),
+        );
+        final lost = ok(await close(trajectory1));
+        lose(lost);
+        await restart();
+        expect(
+          await send(socket, 'reply-chunk\n-\n$a\nx'),
+          'refused not-owner',
+        );
       });
 
       test(
