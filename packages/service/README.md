@@ -1,104 +1,31 @@
-# is_logbook
+# is_logbook_service
 
-An add-only logbook of bytes. Each entry is chained to the one before it and
-names the bytes and the hash of the code that wrote it. It is small enough to
-read in one sitting: nothing checks it as it runs, so a person reads it
-instead, and every entry names the code they read.
+The logbook: the one writer of an
+[append-only record](https://pub.dev/packages/is_append_only_record), which
+other processes send entries to over a Unix socket and read entries from
+over another. It decides who may write which entries, and every entry it adds
+names the code that wrote it: this package and the packages that decide what
+it writes. It is small enough to read in one sitting: nothing checks it as it
+runs, so a person reads it instead.
 
-```dart
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:is_logbook/is_logbook.dart';
-
-void main() {
-  // The folder must be there before the first open. In a deployment, make
-  // it, and write its parent out to disk, when setting the logbook up.
-  final folder = Directory('logbook')..createSync();
-  final logbook = Logbook.open(folder)!;
-  final id = logbook.add(utf8.encode('hello'));
-  print('$id, written by ${logbook.codeHash}');
-  logbook.close();
-}
-```
-
-## What it keeps
-
-One directory, which it only ever adds to:
-
-- **Objects** in `objects/<2>/<62>`: bytes named by their sha256, kept whole.
-  Each is written when that name is absent or no longer holds them, and
-  checked against its name whenever it is read (`CorruptObject` if it no
-  longer matches). The same bytes are the same object whoever wrote them, so
-  two logbooks merge by copying objects in, and an object missing or damaged
-  here is restored by copying its file in from another copy of the logbook.
-  Through the service, an object is a whole entry: its kind line, its
-  previous line and its body, hashed together, and that hash is the entry's
-  id. So the same body sent again after a different previous entry is a
-  different object, kept again in full: nothing is shared below the whole
-  entry. To use bytes another entry holds, name that entry by its id rather
-  than copying them.
-- **The entries** in `entries`: one for every `add`, even of bytes already
-  kept, each added only once its object is kept and written to disk. An entry says nothing of what the bytes
-  are; that is for whoever adds them to write into them. Each entry is three
-  names, 96 bytes:
-
-  | bytes | what |
-  |---|---|
-  | 0–31 | the sha256 of the entry before it |
-  | 32–63 | the hash of the code that wrote it |
-  | 64–95 | the object's id |
-
-  The first entry names, as the entry before it, the sha256 of
-  `is_logbook/1`, the logbook format's name. An entry torn by a crash is cut
-  off before the logbook writes again: its add never returned. Its object,
-  kept before it, stays as bytes no entry names, which nothing reads.
-
-- **`lock`**, empty, which processes take turns through: see below.
-- **`writer.<pid>`**, while a logbook has the directory open: see below.
-
-`check()` says which entries do not name the entry before them, and which
-name an object that is not in `objects/` (`Broken`), or that there is no
-logbook (`NoLogbook`), or that every entry chains and its object is here
-(`Intact`), with the logbook's `head`: the hash of its last entry. Whether an
-object still holds its bytes is checked each time it is read.
-
-The chain is a checksum against damage and drift: a crash, a bug, a failing
-disk, or code nobody reviewed. It proves nothing to anyone else, and it is not
-proof against someone set on editing it: entries cut from the end leave a
-logbook that is still `Intact`, and sha256 has no secret, so whoever can write
-the file can recompute it.
-
-Whatever can write the logbook's directory, this package's code or `approved`
-can change what the logbook says, by mistake or otherwise, and the chain
-cannot tell. A logbook whose code is reloaded in place keeps the hash it
-computed when it opened.
-
-There is one writer per directory. `Logbook.open` creates `writer.<pid>` only
-if it is absent, so a second logbook in the same process, in any isolate,
-cannot open the directory until the first calls `close()`, and a logbook
-cannot be sent to another isolate, since sending would copy it. The logbook
-holds a lock on its `writer.<pid>` while open, so one left by a process that
-ended without closing, which no lock holds, is deleted when a logbook in
-another process next opens the directory. Dart has no
-append that cannot overwrite, and two writers in one process would write over
-each other's entries. Separate processes take turns at each entry through a
-lock on `lock`, a file nothing else has a reason to open: closing any
-descriptor on a file gives up every lock its process holds on that file, so a
-lock on `entries` would end whenever anything in the process read them. A
-relative directory is resolved when the logbook opens.
+What the record keeps on disk, how its entries chain, and what that chain
+can and cannot show are in
+[is_append_only_record](https://pub.dev/packages/is_append_only_record)'s
+README. This one is about the service.
 
 ## Checking it
 
-The code hash is the sha256 of what `shasum -a 256` prints for the `lib/`
-files of this package and of the `checked_json`, `is_content_id`, `is_driver_version_check`,
-`is_logbook_vocabulary` and `is_unix_socket_user_check` it runs with, each path under its package's
-name, so it can be checked without running any of its
-code. From the folder holding `.dart_tool` (this repo's root, which is a
-workspace, or the root of an app that uses the package), after
-`dart pub get`:
+Every entry the service adds names its code hash: the sha256 of what
+`shasum -a 256` prints for the `lib/` files of the record
+(`is_append_only_record` and `is_content_id`) and of the service and what
+decides what it writes: `checked_json`, `is_driver_version_check`,
+`is_logbook_service`, `is_logbook_vocabulary` and
+`is_unix_socket_user_check`, each path under its package's name
+(`LogbookService.codeFolders`). From the folder holding `.dart_tool` (this
+repo's root, which is a workspace, or the root of an app that uses the
+package), after `dart pub get`:
 
-    (cd .dart_tool && for p in checked_json is_content_id is_driver_version_check is_logbook is_logbook_vocabulary is_unix_socket_user_check; do
+    (cd .dart_tool && for p in checked_json is_append_only_record is_content_id is_driver_version_check is_logbook_service is_logbook_vocabulary is_unix_socket_user_check; do
       r=$(sed -n "/\"name\": \"$p\"/{n;s|.*\"rootUri\": \"\(file://\)\{0,1\}\(.*\)\",|\2|p;}" package_config.json)
       (cd "$r/lib" && find . -type f -name '*.dart' -print0 | LC_ALL=C sort -z |
         xargs -0 shasum -a 256 | sed "s|  \./|  ./$p/|")
@@ -108,70 +35,24 @@ The hash covers `lib/` and nothing else: not `bin/`, not the program that
 calls the library, not the compiler. Approving a hash says the code in those
 `lib/` folders was reviewed. Everything the service does is in `lib/`
 (`run_service.dart`); `bin/service.dart` is one line that calls it and
-exits, so check that line by eye. A program that embeds this package is
-covered only as far as these `lib/` folders: its own code could write any
-entry, stamped with this package's hash.
+exits, so check that line by eye.
 
-Run from source, the logbook computes the same hash from its own source
-when it opens; a compiled build is given it when it's compiled (below). Add
-the hash you checked to `approved` beside the entries, one per line: the line
-`shasum` prints will do as it is, and anything after the hash on its line is
-yours, such as when you checked it. Every entry names the code that wrote it,
-so which entries came from code you checked is read from `approved` whenever
-the logbook is read (`approved()`), never written into the entries: approving
-a hash covers what it already wrote, and deleting its line takes that back.
-The logbook reads `approved` and never writes it. The service says at start
-whether its own hash is there: `code <hash> approved`, or
-`code <hash> NOT approved`, which is a warning and never stops it.
+The service opens its record with `LogbookService.openRecord`, and
+`LogbookService.start` writes no other: a record opened any other way names
+other code, so `start` refuses it. Run from source, the hash is computed
+from the source when the record opens; a compiled build is given it when it
+is compiled, and does not open without it:
 
-`Logbook.open` returns null when the logbook cannot compute its hash the way
-that command does: when `lib/` holds a link or a file name `shasum` would
-print differently, or in a compiled build not given the hash. A logbook that
-cannot name its code writes nothing. A compiled build never hashes the source
-it finds on disk, which need not be what it was compiled from, so give it its
-hash when you compile it:
+    dart compile exe $(dart run is_logbook_service:code_hash) bin/service.dart
 
-    dart compile exe $(dart run is_logbook:code_hash) bin/main.dart
-
-A program that names its own code the same way can use the same rule.
-`package:is_logbook/code_hash.dart`, which `is_logbook.dart` exports, has
-`codeHash`. It takes the folders the hash covers (`CodeFolder.lib(package)`
-lists paths as `<package>/…`, and `CodeFolder.under(package, 'bin')` lists
-them as `<package>/bin/…`), the define's name, and the define's value read
-by the program itself:
-
-    const _built = String.fromEnvironment('my_tool.code');
-    final hash = codeHash(
-      folders: [CodeFolder.under('my_tool', 'bin'), CodeFolder.under('my_tool', 'lib')],
-      define: 'my_tool.code',
-      built: _built,
-    );
-
-A build (an exe, an AOT or jit snapshot, or a kernel file) gets the
-define's hash, or null without one.A compiled build (`dart compile exe` or an AOT snapshot) gets the define's
-hash, or null without one. Any other run, `dart run`, `dart test` or a jit
-snapshot, measures the source its packages resolve to, and a define that
-doesn't match it throws. A define that isn't a code hash throws in either.
-ook can be checked without this package too. From the logbook's
-directory, in bash:
-
-    if [ ! -f entries ]; then echo "no logbook here"
-    elif ! command -v xxd > /dev/null; then echo "this needs xxd"
-    else
-      p=$(printf 'is_logbook/1' | shasum -a 256 | cut -c1-64); n=0
-      while read -r e; do
-        [ ${#e} = 192 ] || { echo "$((${#e} / 2)) bytes after the last whole entry"; break; }
-        n=$((n + 1)); o=${e:128:64}
-        [ "${e:0:64}" = "$p" ] || echo "entry $n is broken"
-        [ -f "objects/${o:0:2}/${o:2}" ] || echo "entry $n's object is missing"
-        p=$(printf %s "$e" | xxd -r -p | shasum -a 256 | cut -c1-64)
-      done < <(xxd -p -c 96 entries)
-      echo "$n entries, head $p"
-    fi
+Add the hash you checked to `approved` beside the entries (see
+is_append_only_record's README). The service says at start whether its own
+hash is there: `code <hash> approved`, or `code <hash> NOT approved`, which
+is a warning and never stops it.
 
 ## One writer, many senders
 
-`package:is_logbook/service.dart` is a logbook's one writer, which other
+`package:is_logbook_service/is_logbook_service.dart` is a logbook's one writer, which other
 processes send entries to over a Unix socket. A request is the bytes to
 record, starting with `<kind>\n<previous>\n`: a kind the sender's user may
 write, and the entry before this one in its chain, or `-` to start a chain.
@@ -264,7 +145,7 @@ chain fork.
     LOGBOOK_DIR=/var/lib/intersyntactic-logbook \
       LOGBOOK_SOCKET=/run/intersyntactic-logbook/logbook.sock \
       LOGBOOK_SENDERS=/opt/intersyntactic-logbook/current/etc/senders \
-      dart run is_logbook:service
+      dart run is_logbook_service:service
 
 The sender table has one line per user, then the kinds that user may send:
 
@@ -336,7 +217,7 @@ those are plain kinds: a table naming one starts fine and owns nothing. A
 deploy can ask the source it's about to build which kinds it gives ownership
 to, one per line, and refuse a table that names any other release's:
 
-    dart run is_logbook:ownership_kinds
+    dart run is_logbook_service:ownership_kinds
 
 A kind the table lists on an `attaching:` line starts a chain of its own
 that belongs to a trajectory, such as a reply sent in chunks beside the
@@ -609,7 +490,7 @@ version follows it. This writes one that
 way, run as the user the table lets send the kind, who also needs a
 `reads:` line for it:
 
-    dart run is_logbook:append_driver_version_expected \
+    dart run is_logbook_service:append_driver_version_expected \
       --read-socket=PATH --write-socket=PATH \
       --driver=web --version=<40 hex>-<12 hex>
 
@@ -821,11 +702,14 @@ Mac (`F_FULLFSYNC`) one writer measured about 15 ms at the median and
 ## What it imports
 
 `dart:convert`, `dart:io`, `dart:isolate`, `dart:typed_data`,
+[`is_append_only_record`](https://pub.dev/packages/is_append_only_record),
+which keeps the record and lays out its 96-byte entries (`RecordEntry`,
+`EntryHash`),
 [`is_logbook_vocabulary`](https://pub.dev/packages/is_logbook_vocabulary), which
-holds the entry's bytes (`LogbookEntry`, `EntryHash`) and `Kind`, and
+holds `Kind` and the bodies the service reads, and
 [`is_content_id`](https://pub.dev/packages/is_content_id), which holds
 `ObjectId`, `FileSetId` and the sha256 every name is made with. Their code
-is in the code hash, so a new version of either changes the hash. The
+is in the code hash, so a new version of any of them changes the hash. The
 logbook re-exports neither: a program that names `ObjectId` or `Kind`
 depends on and imports the package that defines it.
 

@@ -1,8 +1,8 @@
-name: is_logbook
+name: is_logbook_service
 description: >-
-  An add-only logbook of bytes: each entry chained to the one before it,
-  naming the bytes and the hash of the code that wrote it.
-version: 0.17.4
+  The logbook: the one writer of an append-only record, deciding who may
+  write which entries, and serving them to readers over Unix sockets.
+version: 0.18.0
 repository: https://github.com/intersyntactic/logbook/tree/main/packages/service
 
 resolution: workspace
@@ -12,6 +12,7 @@ environment:
 
 dependencies:
   checked_json: ^0.7.6
+  is_append_only_record: ^0.1.0
   is_content_id: ^0.2.0
   is_driver_version_check: ^0.10.0
   is_logbook_client: ^0.16.0

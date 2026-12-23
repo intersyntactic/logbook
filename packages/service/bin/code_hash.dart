@@ -1,22 +1,22 @@
 /// Prints the define a compiled build needs to name its code, from the
-/// is_logbook source it is about to compile:
+/// is_logbook_service source it is about to compile:
 ///
-///     dart compile exe $(dart run is_logbook:code_hash) bin/main.dart
+///     dart compile exe $(dart run is_logbook_service:code_hash) bin/main.dart
 library;
 
 import 'dart:io';
 
-import 'package:is_logbook/is_logbook.dart';
+import 'package:is_logbook_service/is_logbook_service.dart';
 
 void main() {
-  final hash = Logbook.ownHash();
+  final hash = LogbookService.measuredCode();
   if (hash == null) {
     stderr.writeln(
-      'is_logbook cannot hash its own lib/ here (see Logbook.ownHash), so a '
-      'build cannot name its code.',
+      'is_logbook_service cannot hash its code here (see '
+      'AppendOnlyRecord.measuredCode), so a build cannot name its code.',
     );
     exitCode = 1;
     return;
   }
-  stdout.writeln('-D${Logbook.builtDefine}=${hash.hex}');
+  stdout.writeln('-D${LogbookService.builtDefine}=${hash.hex}');
 }

@@ -7,7 +7,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:is_driver_version_check/is_driver_version_check.dart';
-import 'package:is_logbook/src/driver_process.dart';
+import 'package:is_logbook_service/src/driver_process.dart';
 import 'package:test/test.dart';
 
 void main() {

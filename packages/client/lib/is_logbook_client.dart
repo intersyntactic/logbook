@@ -634,14 +634,16 @@ final class LogbookReader {
   }
 
   /// Throws unless [hex] spells the logbook's 96 bytes for an entry whose
-  /// object is [id].
+  /// object is [id]: the entry before it, the code that wrote it and the
+  /// object, 32 bytes each. Read here, not through the record's own entry
+  /// type, so a program reading through the service never depends on the
+  /// code that opens the record.
   static void _checkLink(ObjectId id, String hex) {
     final bytes = _unhex(hex);
-    final link = bytes == null ? null : LogbookEntry.parse(bytes);
-    if (link == null) {
+    if (bytes == null || bytes.length != 96) {
       throw ReadBroken('entry ${id.hex}: not 96 bytes of an entry');
     }
-    if (link.object != id) {
+    if (!_startsWith(Uint8List.sublistView(bytes, 64), id.bytes)) {
       throw ReadBroken('entry ${id.hex}: its 96 bytes name another object');
     }
   }

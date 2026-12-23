@@ -78,10 +78,12 @@ import 'package:checked_json/checked_json.dart';
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_driver_version_check/is_driver_version_check.dart'
     show DriverVersion, DriverVersionExpectedBody, UnitName;
-import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
+    hide EntryHash, LogbookEntry;
 import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
 
-import 'is_logbook.dart';
+import 'package:is_append_only_record/is_append_only_record.dart';
+
 import 'src/driver_process.dart';
 import 'src/read_socket.dart';
 
@@ -646,10 +648,10 @@ UserId? _uidOfUser(String user) {
 /// gives others write.
 bool otherUsersMayConnect(File socket) => socket.statSync().mode & 0x2 != 0;
 
-/// The writer of [logbook], listening on [socket].
+/// The writer of [record], listening on [socket].
 final class LogbookService {
   LogbookService._(
-    this.logbook,
+    this.record,
     this._senders,
     this._socket,
     this._server,
@@ -662,7 +664,59 @@ final class LogbookService {
   /// The largest request it reads, in bytes.
   static const maxRequest = 64 << 20;
 
-  final Logbook logbook;
+  /// The name of the define that gives a compiled build its code hash,
+  /// which `dart run is_logbook_service:code_hash` prints in full.
+  static const builtDefine = 'is_logbook_service.code';
+
+  static const _built = String.fromEnvironment(builtDefine);
+
+  /// The folders, beside the record's own, that decide what the service
+  /// writes, so every entry it adds names them: this package's `lib/`, the
+  /// vocabulary laying out each entry's bytes, `checked_json` reading the
+  /// bodies that say who may write to a trajectory and which have closed,
+  /// and `is_unix_socket_user_check` and `is_driver_version_check` deciding
+  /// who may write: the user, and for a driver's user its unit, version
+  /// and take.
+  static final codeFolders = [
+    for (final package in const [
+      'checked_json',
+      'is_driver_version_check',
+      'is_logbook_service',
+      'is_logbook_vocabulary',
+      'is_unix_socket_user_check',
+    ])
+      CodeFolder.lib(package),
+  ];
+
+  /// The record in [dir] as the service writes it, naming the service's
+  /// code ([codeFolders], or in a compiled build [builtDefine]). Opens and
+  /// throws as [AppendOnlyRecord.open] does, and is null when it cannot
+  /// name that code.
+  static AppendOnlyRecord? openRecord(
+    Directory dir, {
+    void Function(FileSystemEntity entity) syncToDisk = syncToDisk,
+  }) {
+    final record = AppendOnlyRecord.open(
+      dir,
+      writersFolders: codeFolders,
+      define: builtDefine,
+      built: _built,
+      syncToDisk: syncToDisk,
+    );
+    if (record != null) _openedByService[record] = true;
+    return record;
+  }
+
+  /// The records [openRecord] opened: the only ones [start] writes, so
+  /// every entry the service adds names the service's code.
+  static final _openedByService = Expando<bool>();
+
+  /// The service's code hash from the source on disk now, as
+  /// `dart run is_logbook_service:code_hash` prints it.
+  static FileSetId? measuredCode() =>
+      AppendOnlyRecord.measuredCode(codeFolders);
+
+  final AppendOnlyRecord record;
   final SenderTable _senders;
   final File _socket;
   final ServerSocket _server;
@@ -767,7 +821,7 @@ final class LogbookService {
   /// The read socket's server, when there is one.
   ReadSocket? _reads;
 
-  /// Starts writing [logbook] for the senders in [senders], listening on
+  /// Starts writing [record] for the senders in [senders], listening on
   /// [socket], and for readers on [readSocket] when it is given. Reads the
   /// chains back from the logbook, then adds the `started` entry. Throws a
   /// [StateError] when another service is listening on either socket; a
@@ -783,8 +837,11 @@ final class LogbookService {
   /// [readDriverProcess] reads the process on the other end of a socket, its
   /// unit and version, from the running kernel by default. [now] is the
   /// clock `valid-until` is judged by, the system's by default.
+  ///
+  /// Throws an [ArgumentError] when [record] was not opened by
+  /// [openRecord]: every entry the service adds must name its code.
   static Future<LogbookService> start(
-    Logbook logbook,
+    AppendOnlyRecord record,
     SenderTable senders,
     File socket, {
     File? readSocket,
@@ -794,9 +851,17 @@ final class LogbookService {
     DriverProcessReader readDriverProcess = driverProcessFromKernel,
     DateTime Function() now = DateTime.now,
   }) async {
+    if (_openedByService[record] != true) {
+      throw ArgumentError.value(
+        record,
+        'record',
+        'not opened by LogbookService.openRecord, so its entries would not '
+            "name the service's code",
+      );
+    }
     final reader = socketUserReader ?? SocketUserReader();
     final service = LogbookService._(
-      logbook,
+      record,
       senders,
       socket,
       await _bind(socket),
@@ -905,7 +970,7 @@ final class LogbookService {
     for (final socket in [_socket, ?_readSocket]) {
       if (socket.existsSync()) socket.deleteSync();
     }
-    logbook.close();
+    record.close();
   }
 
   /// Reads the entries back, and the chains from their headers. An entry
@@ -936,18 +1001,18 @@ final class LogbookService {
     _versionDriverOf.clear();
     _openTakes.clear();
     _uids.clear();
-    final entries = File('${logbook.dir.path}/entries');
+    final entries = File('${record.dir.path}/entries');
     if (!entries.existsSync()) return;
     final raw = entries.readAsBytesSync();
-    for (var at = 0; at + LogbookEntry.length <= raw.length;) {
-      final bytes = Uint8List.sublistView(raw, at, at += LogbookEntry.length);
-      final entry = LogbookEntry.parse(bytes)!.object;
+    for (var at = 0; at + RecordEntry.length <= raw.length;) {
+      final bytes = Uint8List.sublistView(raw, at, at += RecordEntry.length);
+      final entry = RecordEntry.parse(bytes)!.object;
       _head = EntryHash.of(bytes);
       _entries[entry] = bytes;
       _position[entry] = _recorded++;
       final Uint8List? object;
       try {
-        object = logbook.get(entry);
+        object = record.get(entry);
       } on CorruptObject {
         _hole(entry);
         continue;
@@ -1042,7 +1107,7 @@ final class LogbookService {
       if (bytes == null) continue;
       final id = ObjectId.of(bytes);
       if (_holes.contains(id)) {
-        if (logbook.keep(bytes)) _load();
+        if (record.keep(bytes)) _load();
       } else if (!_entries.containsKey(id)) {
         _append(OwnershipKind.usersAssignedUids.kind, null, _bodyOf(bytes));
       }
@@ -1076,7 +1141,7 @@ final class LogbookService {
   /// changed.
   void _healStarted() {
     final bytes = _entryBytes(Kind.started, _lastStarted, _senders.bytes);
-    if (_holes.contains(ObjectId.of(bytes)) && logbook.keep(bytes)) _load();
+    if (_holes.contains(ObjectId.of(bytes)) && record.keep(bytes)) _load();
   }
 
   void _index(ObjectId entry, _Header header) {
@@ -1092,7 +1157,7 @@ final class LogbookService {
   /// each subscriber on to it.
   void _added(EntryHash link, _Header header, Uint8List bytes) {
     final entry = ObjectId.of(bytes);
-    final raw = LogbookEntry(_head, logbook.codeHash, entry).encode();
+    final raw = RecordEntry(_head, record.codeHash, entry).encode();
     if (EntryHash.of(raw) == link) {
       _position[entry] = _recorded++;
       _entries[entry] = raw;
@@ -1837,7 +1902,7 @@ final class LogbookService {
 
   void _append(Kind kind, ObjectId? previous, Uint8List rest) {
     final bytes = _entryBytes(kind, previous, rest);
-    _added(logbook.addEntry(bytes), _Header(kind, previous), bytes);
+    _added(record.addEntry(bytes), _Header(kind, previous), bytes);
   }
 
   static Uint8List _entryBytes(Kind kind, ObjectId? previous, Uint8List rest) =>
@@ -1934,7 +1999,7 @@ final class LogbookService {
       }
     }
     try {
-      _added(logbook.addEntry(request), header, request);
+      _added(record.addEntry(request), header, request);
       if (OwnershipKind.of(kind) == OwnershipKind.usersAssignedToTrajectory) {
         _recordUids(entry);
       }
@@ -1958,7 +2023,7 @@ final class LogbookService {
   /// recorded, so none runs again, and no entry is added.
   WriteAnswer _heal(Uint8List request, ObjectId entry) {
     try {
-      if (!logbook.keep(request)) return RefusedUnknown(entry);
+      if (!record.keep(request)) return RefusedUnknown(entry);
     } on FileSystemException catch (e) {
       return WriteFailure(e.message);
     } finally {
@@ -2013,7 +2078,7 @@ final class _Readers implements ReadableLogbook {
       _service._load();
       // A record the logbook promises but could not write is said where
       // the operator looks, not only to the reader.
-      stderr.writeln('is_logbook service: a ${read.kind} was not recorded: $e');
+      stderr.writeln('is_logbook_service: a ${read.kind} was not recorded: $e');
       return false;
     }
   }
@@ -2147,7 +2212,7 @@ final class _ReaderView implements LogAsReaderSeesIt {
     }
     final Uint8List? bytes;
     try {
-      bytes = _service.logbook.get(entry);
+      bytes = _service.record.get(entry);
     } on CorruptObject {
       return const Unreadable(LostBytes.corrupt);
     } on FileSystemException catch (e) {
@@ -2215,7 +2280,7 @@ final class _Feed implements EntryFeed {
       if (!_view._visible(indexed.entry)) continue;
       // Every way the bytes cannot be read is a step of its own.
       try {
-        return switch (service.logbook.get(indexed.entry)) {
+        return switch (service.record.get(indexed.entry)) {
           final bytes? => Fed(
             _view._seen(indexed.entry, indexed.header, bytes),
           ),

@@ -2,7 +2,7 @@
 /// accepted, as a `driver-version-expected`, and exits. Run by the one user
 /// the sender table lets send that kind, never by a driver's user.
 ///
-///   dart run is_logbook:append_driver_version_expected
+///   dart run is_logbook_service:append_driver_version_expected
 ///     --read-socket=PATH   the logbook's read socket
 ///     --write-socket=PATH  the logbook's write socket
 ///     --driver=NAME        the driver, as a `driver:` line names it

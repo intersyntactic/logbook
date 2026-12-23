@@ -3,10 +3,10 @@ import 'dart:io';
 
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_driver_version_check/is_driver_version_check.dart';
-import 'package:is_logbook/is_logbook.dart';
-import 'package:is_logbook/service.dart';
+import 'package:is_logbook_service/is_logbook_service.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
-import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
+    hide EntryHash, LogbookEntry;
 import 'package:test/test.dart';
 
 import '../bin/append_driver_version_expected.dart';
@@ -20,7 +20,7 @@ void main() {
 
   Future<void> startWith(String table) async {
     service = await LogbookService.start(
-      Logbook.open(dir)!,
+      LogbookService.openRecord(dir)!,
       SenderTable.parse(utf8.encode(table)),
       File('${dir.path}.sock'),
       readSocket: File('${dir.path}.read.sock'),

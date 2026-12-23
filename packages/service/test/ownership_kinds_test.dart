@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:is_logbook/service.dart';
+import 'package:is_logbook_service/is_logbook_service.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:test/test.dart';
 
