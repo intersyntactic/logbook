@@ -677,7 +677,7 @@ final class LogbookService {
   /// and `is_unix_socket_user_check` and `is_driver_version_check` deciding
   /// who may write: the user, and for a driver's user its unit, version
   /// and take.
-  static final codeFolders = [
+  static final codeFolders = List<CodeFolder>.unmodifiable([
     for (final package in const [
       'checked_json',
       'is_driver_version_check',
@@ -686,7 +686,7 @@ final class LogbookService {
       'is_unix_socket_user_check',
     ])
       CodeFolder.lib(package),
-  ];
+  ]);
 
   /// The record in [dir] as the service writes it, naming the service's
   /// code ([codeFolders], or in a compiled build [builtDefine]). Opens and

@@ -8,9 +8,11 @@ writes is a package of its own,
 The bytes on disk are unchanged: a logbook 0.17.4 wrote opens and checks
 intact.
 
-- `Logbook`, `LogbookEntry` and `LogbookCheck` (`NoLogbook`) are
-  `AppendOnlyRecord`, `RecordEntry` and `RecordCheck` (`NoRecord`), in
-  is_append_only_record. Import `package:is_logbook_service/is_logbook_service.dart`
+- `Logbook` and `LogbookCheck` (`NoLogbook`) are `AppendOnlyRecord` and
+  `RecordCheck` (`NoRecord`), in is_append_only_record, which has its own
+  `RecordEntry` and `EntryHash`. is_logbook_vocabulary still holds
+  `LogbookEntry` and its `EntryHash` until its next release; the service
+  hides them and uses the record's. Import `package:is_logbook_service/is_logbook_service.dart`
   for the service (it was `service.dart`) and `run_service.dart` as before.
 - **Open the record with `LogbookService.openRecord(dir)`**, not
   `Logbook.open(dir)`. `LogbookService.start` refuses a record opened any
