@@ -7,7 +7,7 @@
 ///       LOGBOOK_SOCKET=/run/intersyntactic-logbook/logbook.sock \
 ///       LOGBOOK_SENDERS=/opt/intersyntactic-logbook/current/etc/senders \
 ///       LOGBOOK_READ_SOCKET=/run/intersyntactic-logbook-read/logbook.sock \
-///       dart run is_logbook:service
+///       dart run is_logbook_service:service
 ///
 /// `LOGBOOK_READ_SOCKET` is optional: without it, nothing can read through
 /// the service.
@@ -16,13 +16,14 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'is_logbook.dart';
-import 'service.dart';
+import 'package:is_append_only_record/is_append_only_record.dart';
+
+import 'is_logbook_service.dart';
 
 /// The exit code when the service cannot start as configured.
 const cannotStart = 78;
 
-/// Runs a logbook's one writer (see `package:is_logbook/service.dart`) as
+/// Runs a logbook's one writer (see `package:is_logbook_service/is_logbook_service.dart`) as
 /// [env] configures it, until [stop] completes, and returns the exit code:
 /// 0 once it has closed, [cannotStart] when it could not start, having
 /// written why to [err].
@@ -70,7 +71,7 @@ Future<int> _run(
   Future<void> stop,
 ) async {
   int fail(String why) {
-    err.writeln('is_logbook service: $why');
+    err.writeln('is_logbook_service: $why');
     return cannotStart;
   }
 
@@ -87,9 +88,9 @@ Future<int> _run(
   } on Exception catch (e) {
     return fail('$senders: $e');
   }
-  final Logbook? logbook;
+  final AppendOnlyRecord? logbook;
   try {
-    logbook = Logbook.open(Directory(dir));
+    logbook = LogbookService.openRecord(Directory(dir));
   } on Object catch (e) {
     // A missing folder, one claimed by this process, or a system the
     // logbook cannot write out on: each said in one line.

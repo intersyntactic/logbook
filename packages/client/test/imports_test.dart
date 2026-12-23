@@ -1,11 +1,14 @@
 // A program on this client must have no way to open the logbook's directory
 // and append past the service's checks, so nothing lib/ or bin/ reaches, in
-// this package or any other, may be is_logbook. This walks the whole import
-// graph from every file there.
+// this package or any other, may be the record that opens it or the service
+// that writes it. This walks the whole import graph from every file there.
 import 'dart:io';
 import 'dart:isolate';
 
 import 'package:test/test.dart';
+
+/// The packages that can open a logbook's directory and append to it.
+const _writers = {'is_append_only_record', 'is_logbook_service'};
 
 final _directive = RegExp(
   r'''^\s*(?:import|export|part)\s+['"]([^'"]+)['"]''',
@@ -13,7 +16,7 @@ final _directive = RegExp(
 );
 
 void main() {
-  test('nothing in lib/ or bin/ reaches package:is_logbook', () async {
+  test('nothing in lib/ or bin/ reaches the record or the service', () async {
     final starts = [
       for (final dir in ['lib', 'bin'])
         if (Directory(dir).existsSync())
@@ -34,7 +37,7 @@ void main() {
         final target = Uri.parse(match[1]!);
         if (target.isScheme('dart')) continue;
         if (target.isScheme('package')) {
-          if (target.pathSegments.first == 'is_logbook') {
+          if (_writers.contains(target.pathSegments.first)) {
             writerReachedFrom.add('$file -> $target');
             continue;
           }

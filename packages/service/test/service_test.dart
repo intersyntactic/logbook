@@ -5,9 +5,10 @@ import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_driver_version_check/is_driver_version_check.dart';
-import 'package:is_logbook/is_logbook.dart';
-import 'package:is_logbook/service.dart';
-import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
+import 'package:is_append_only_record/is_append_only_record.dart';
+import 'package:is_logbook_service/is_logbook_service.dart';
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
+    hide EntryHash, LogbookEntry;
 import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
 import 'package:test/test.dart';
 
@@ -104,7 +105,7 @@ void main() {
   /// A service on [dir] whose sender table is [table], which the user running
   /// the tests may read all of.
   Future<LogbookService> start(String table) async => LogbookService.start(
-    Logbook.open(dir)!,
+    LogbookService.openRecord(dir)!,
     SenderTable.parse(bytesOf(withReader(table))),
     socket,
     readSocket: readSocket,
@@ -113,14 +114,14 @@ void main() {
   /// The object of entry [n] (from 1), as text.
   String object(int n) {
     final raw = File('${dir.path}/entries').readAsBytesSync();
-    final entry = LogbookEntry.parse(
+    final entry = RecordEntry.parse(
       Uint8List.sublistView(raw, (n - 1) * 96, n * 96),
     )!;
-    return utf8.decode(service.logbook.get(entry.object)!);
+    return utf8.decode(service.record.get(entry.object)!);
   }
 
   /// How many entries the logbook holds.
-  int count() => (service.logbook.check() as Intact).count;
+  int count() => (service.record.check() as Intact).count;
 
   /// Makes every folder an object is kept in writable or not, so a write to
   /// the logbook fails or goes through.
@@ -169,7 +170,7 @@ void main() {
     test('refuses bytes the logbook already holds, naming them', () async {
       final a = (await send(socket, 'turn\n-\nsame')).substring(3);
       expect(await send(socket, 'turn\n-\nsame'), 'refused duplicate $a');
-      expect((service.logbook.check() as Intact).count, 2);
+      expect((service.record.check() as Intact).count, 2);
     });
 
     test(
@@ -200,14 +201,14 @@ void main() {
   test('refuses a kind its sender may not write, and adds nothing', () async {
     expect(await send(socket, 'decided\n-\nnot mine'), startsWith('refused'));
     expect(await send(socket, 'started\n-\nnot mine'), startsWith('refused'));
-    expect((service.logbook.check() as Intact).count, 1);
+    expect((service.record.check() as Intact).count, 1);
   });
 
   test('refuses a sender not in the table', () async {
     await service.close();
     service = await start('root turn\n');
     expect(await send(socket, 'turn\n-\nhello'), startsWith('refused'));
-    expect((service.logbook.check() as Intact).count, 2);
+    expect((service.record.check() as Intact).count, 2);
   });
 
   test('refuses a request with no header', () async {
@@ -219,7 +220,7 @@ void main() {
     final accepted = Completer<void>();
     await service.close();
     service = await LogbookService.start(
-      Logbook.open(dir)!,
+      LogbookService.openRecord(dir)!,
       SenderTable.parse(bytesOf('5001 turn\n')),
       socket,
       readSocket: readSocket,
@@ -519,7 +520,7 @@ void main() {
         expect(utf8.decode(got.rest), 'turn\n$a\nb');
         // The bytes prove themselves; the 96 bytes name them as their object.
         expect(ObjectId.of(got.rest).hex, b);
-        expect(LogbookEntry.parse(unhex(got.line[6]))!.object.hex, b);
+        expect(RecordEntry.parse(unhex(got.line[6]))!.object.hex, b);
       },
     );
 
@@ -551,7 +552,7 @@ void main() {
       'finds an entry written without a header, and what came after',
       () async {
         // Not through the service: it reads the logbook back to catch up.
-        service.logbook.add(bytesOf('no header'));
+        service.record.add(bytesOf('no header'));
         final plain = ObjectId.of(bytesOf('no header')).hex;
         final a = ok(await send(socket, 'turn\n-\na'));
         final got = await get(plain);
@@ -572,7 +573,7 @@ void main() {
       final b = (await send(socket, 'turn\n$a\nb')).substring(3);
       expect(await send(socket, 'turn\n$a\nfork'), 'refused not-tip $b');
       expect(await send(socket, 'turn\n$b\nc'), startsWith('ok '));
-      expect((service.logbook.check() as Intact).count, 4);
+      expect((service.record.check() as Intact).count, 4);
     });
 
     test('chains are separate: each "-" starts one', () async {
@@ -792,7 +793,7 @@ void main() {
         await service.close();
         final mine = UserId.parse(myUid)!;
         service = await LogbookService.start(
-          Logbook.open(dir)!,
+          LogbookService.openRecord(dir)!,
           SenderTable.parse(
             bytesOf('$me $sends\none-user: solo\n'),
             // The table's lookup only checks the user exists.
@@ -873,7 +874,7 @@ void main() {
         'suit-1': UserId.parse(5001)!,
       };
       service = await LogbookService.start(
-        Logbook.open(dir)!,
+        LogbookService.openRecord(dir)!,
         SenderTable.parse(bytesOf('$me users-assigned-to-trajectory turn\n')),
         socket,
         readSocket: readSocket,
@@ -900,7 +901,7 @@ void main() {
       Future<LogbookService> startFinding(Map<String, int> uids) async {
         await service.close();
         return LogbookService.start(
-          Logbook.open(dir)!,
+          LogbookService.openRecord(dir)!,
           SenderTable.parse(
             bytesOf('$me users-assigned-to-trajectory turn mission-ended\n'),
           ),
@@ -963,7 +964,7 @@ void main() {
         'an open trajectory assigned without one gets one at the next start',
         () async {
           await service.close();
-          final logbook = Logbook.open(dir)!;
+          final logbook = LogbookService.openRecord(dir)!;
           final open = bytesOf(
             usersAssigned(trajectory1, mission1, 'loop-1', 'suit-1'),
           );
@@ -1029,7 +1030,7 @@ void main() {
         );
         await service.close();
         // Something with the logbook's own access adds a second one.
-        Logbook.open(dir)!
+        LogbookService.openRecord(dir)!
           ..addEntry(bytesOf(uidsBody(a, 6001, 5001)))
           ..close();
         service = await startFinding({'loop-1': myUid, 'suit-1': 5001});
@@ -1703,7 +1704,7 @@ void main() {
           final d = ok(await send(socket, 'turn\n$c\nd'));
           expect(await send(socket, lostBytes), 'ok $x');
           expect(
-            utf8.decode(service.logbook.get(ObjectId.parse(x)!)!),
+            utf8.decode(service.record.get(ObjectId.parse(x)!)!),
             lostBytes,
           );
           ok(await send(socket, 'turn\n$a\nb'));
@@ -1720,7 +1721,7 @@ void main() {
           final a = ok(await send(socket, 'turn\n-\na'));
           await restart();
           final raw = File('${dir.path}/entries').readAsBytesSync();
-          final started = LogbookEntry.parse(
+          final started = RecordEntry.parse(
             Uint8List.sublistView(raw, raw.length - 96),
           )!.object.hex;
           objectOf(started).deleteSync();
@@ -1745,7 +1746,7 @@ void main() {
     Future<void> startWith(SocketUserReader reader) async {
       await service.close();
       service = await LogbookService.start(
-        Logbook.open(dir)!,
+        LogbookService.openRecord(dir)!,
         SenderTable.parse(bytesOf('5001 turn\n')),
         socket,
         readSocket: readSocket,
@@ -1862,7 +1863,7 @@ void main() {
     Future<void> startReading(String table) async {
       await service.close();
       service = await LogbookService.start(
-        Logbook.open(dir)!,
+        LogbookService.openRecord(dir)!,
         SenderTable.parse(
           bytesOf(
             '${table}extends: turn - turn\n'
@@ -2046,7 +2047,7 @@ void main() {
 
       test('tip of an entry in no chain says so, refusing no one', () async {
         // Not through the service: it reads the logbook back on start.
-        service.logbook.add(bytesOf('no header'));
+        service.record.add(bytesOf('no header'));
         final plain = ObjectId.of(bytesOf('no header')).hex;
         await startReading(
           '5001 turn witnessed\nreads: 5002 *\nreads: 5003 turn\n',
@@ -2066,7 +2067,7 @@ void main() {
         // After t on its chain, written past the service, so it is not t's
         // next: its previous is not a tip when the service reads it back.
         final t2 = ok(await sendAs(5001, 'turn\n$t\nt2'));
-        service.logbook.add(bytesOf('turn\n$t\nfork'));
+        service.record.add(bytesOf('turn\n$t\nfork'));
         final fork = ObjectId.of(bytesOf('turn\n$t\nfork')).hex;
         await startReading('5001 turn witnessed\nreads: 5002 turn\n');
         expect(await readAs(5002, 'tip $fork'), 'nochain $fork');
@@ -2229,7 +2230,7 @@ void main() {
         setObjectsWritable(true);
         // No failed try added anything, so the log is whole, and the first
         // that succeeds writes the count-1 record.
-        expect(service.logbook.check(), isA<Intact>());
+        expect(service.record.check(), isA<Intact>());
         final got = await subscribeAs(5002, 'subscribe turn from start');
         expect(got.last, startsWith('caught-up'));
         expect(record(count(), 'read-accepted')['count'], 1);
@@ -2392,7 +2393,7 @@ void main() {
       'unbinds its own write socket and leaves the other service be', () async {
     final otherDir = Directory.systemTemp.createTempSync('service_test_other');
     final otherSocket = File('${otherDir.path}.sock');
-    final logbook = Logbook.open(otherDir)!;
+    final logbook = LogbookService.openRecord(otherDir)!;
     addTearDown(() {
       logbook.close();
       otherDir.deleteSync(recursive: true);
@@ -2425,7 +2426,7 @@ void main() {
       if (held.existsSync()) held.deleteSync();
     });
     final otherDir = Directory.systemTemp.createTempSync('service_test_held');
-    final logbook = Logbook.open(otherDir)!;
+    final logbook = LogbookService.openRecord(otherDir)!;
     addTearDown(() {
       logbook.close();
       otherDir.deleteSync(recursive: true);
@@ -2451,7 +2452,7 @@ void main() {
     test('stops the service from starting, and leaves no socket', () async {
       await service.close();
       // A service that does not start leaves its logbook to the caller.
-      final logbook = Logbook.open(dir)!;
+      final logbook = LogbookService.openRecord(dir)!;
       addTearDown(logbook.close);
       await expectLater(
         LogbookService.start(
@@ -2480,7 +2481,7 @@ void main() {
     test('a start that fails after binding leaves no socket', () async {
       await service.close();
       // Closed, so reading it back fails once both sockets are bound.
-      final logbook = Logbook.open(dir)!..close();
+      final logbook = LogbookService.openRecord(dir)!..close();
       await expectLater(
         LogbookService.start(
           logbook,
@@ -2513,7 +2514,7 @@ void main() {
         });
         final write = File('${sockets.path}/w.sock');
         final read = File('${sockets.path}/r.sock');
-        final logbook = Logbook.open(dir)!;
+        final logbook = LogbookService.openRecord(dir)!;
         addTearDown(logbook.close);
         await expectLater(
           LogbookService.start(
@@ -2544,7 +2545,7 @@ void main() {
         logbook.close();
         // The next start replaces the files nothing listens on.
         final again = await LogbookService.start(
-          Logbook.open(dir)!,
+          LogbookService.openRecord(dir)!,
           SenderTable.parse(bytesOf(withReader('$me turn\n'))),
           write,
           readSocket: read,
@@ -2557,7 +2558,7 @@ void main() {
 
     test('a mode check that throws leaves no socket', () async {
       await service.close();
-      final logbook = Logbook.open(dir)!;
+      final logbook = LogbookService.openRecord(dir)!;
       addTearDown(logbook.close);
       await expectLater(
         LogbookService.start(
@@ -2895,7 +2896,7 @@ void main() {
     Future<void> restart() async {
       await service.close();
       service = await LogbookService.start(
-        Logbook.open(dir)!,
+        LogbookService.openRecord(dir)!,
         SenderTable.parse(bytesOf(table)),
         socket,
         uidOf: (name) => UserId.parse(int.parse(name)),
@@ -3071,7 +3072,7 @@ void main() {
           'refused trajectory-closed $trajectory',
         );
         // A deny on an entry on no chain joins no trajectory.
-        service.logbook.add(bytesOf('no header'));
+        service.record.add(bytesOf('no header'));
         final plain = ObjectId.of(bytesOf('no header')).hex;
         await restart();
         final denied = ok(await sendAs(flightDirector, deny(plain)));
@@ -3193,7 +3194,7 @@ void main() {
       'a deny attaches to an entry on no chain; an Allow does not',
       () async {
         // Not through the service, which refuses a request with no header.
-        service.logbook.add(bytesOf('no header'));
+        service.record.add(bytesOf('no header'));
         final plain = ObjectId.of(bytesOf('no header')).hex;
         await restart();
         expect(
@@ -3344,7 +3345,7 @@ void main() {
     Future<void> startWith(String table) async {
       await service.close();
       service = await LogbookService.start(
-        Logbook.open(dir)!,
+        LogbookService.openRecord(dir)!,
         SenderTable.parse(bytesOf(table)),
         socket,
         readSocket: readSocket,
