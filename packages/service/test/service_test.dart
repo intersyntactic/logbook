@@ -25,8 +25,15 @@ Future<String> send(File socket, String request) async {
   return (await utf8.decoder.bind(s).join()).trim();
 }
 
-/// One entry as the read socket sends it.
-typedef Frame = ({String hash, String kind, String previous, String bytes});
+/// One entry as the read socket sends it: [trajectory] is the one that owns
+/// its chain, `-` when none does.
+typedef Frame = ({
+  String hash,
+  String kind,
+  String previous,
+  String trajectory,
+  String bytes,
+});
 
 /// A connection to the read socket that sent one request: what comes back
 /// is lines, and [Frame]s for entries.
@@ -72,6 +79,7 @@ final class Reader {
           hash: words[1],
           kind: words[2],
           previous: words[3],
+          trajectory: words[5],
           bytes: utf8.decode(buffer.sublist(nl + 1, end)),
         );
         buffer = buffer.sublist(end);
@@ -254,6 +262,7 @@ void main() {
         hash: a,
         kind: 'turn',
         previous: '-',
+        trajectory: '-',
         bytes: 'turn\n-\na',
       ));
       // Where the backlog ends: the last entry it may see, of whatever kind,
@@ -265,6 +274,7 @@ void main() {
         hash: b,
         kind: 'turn',
         previous: a,
+        trajectory: '-',
         bytes: 'turn\n$a\nb',
       ));
       await reader.close();
@@ -4336,6 +4346,41 @@ void main() {
         expect(await getsAs(web, request), isFalse);
         await startWith(closing);
         expect(await getsAs(web, request), isFalse);
+      });
+
+      test('every entry on a decision\'s chain, after its take and outcome '
+          'too, is its proposal\'s trajectory\'s, on subscribe and get', () async {
+        // A driver subscribes to its chains' decisions, takes and outcomes
+        // alone, so a reader of every kind subscribes here.
+        await startWith(
+          '${table.replaceFirst('$web driver-process-serving', '$web model-text driver-process-serving')}'
+          'reads: $flightDirector *\n',
+        );
+        final d = await allowed();
+        final t = ok(await sendAs(web, take(d, web)));
+        final o = ok(await sendAs(web, outcome(t, 'ran it')));
+        // An outcome need not be the chain's last entry: its driver may go
+        // on reporting what it began.
+        final later = ok(await sendAs(web, 'model-text\n$o\nmore'));
+        final chain = [d, t, o, later];
+
+        user = flightDirector;
+        final reader = await Reader.open(
+          readSocket,
+          'subscribe flight-director-decision-on-action,take,'
+          'outcome-of-proposed-action,model-text from start',
+        );
+        final subscribed = <String, String>{};
+        for (var item = await reader.next(); item is Frame;) {
+          subscribed[item.hash] = item.trajectory;
+          item = await reader.next();
+        }
+        await reader.close();
+        expect(subscribed, {for (final e in chain) e: trajectory});
+        for (final e in chain) {
+          final got = await readAs(web, 'get $e');
+          expect((got! as Frame).trajectory, trajectory, reason: e);
+        }
       });
     });
 
