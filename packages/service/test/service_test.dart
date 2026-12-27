@@ -159,18 +159,86 @@ void main() {
     );
   });
 
+  group('kinds-each-user-may-send', () {
+    test(
+      'follows each started, naming it, with the uids the table found',
+      () async {
+        await service.close();
+        final alice = UserId.parse(7001)!;
+        final bob = UserId.parse(7002)!;
+        service = await LogbookService.start(
+          LogbookService.openRecord(dir)!,
+          SenderTable.parse(
+            bytesOf('alice turn witnessed\nbob turn\nreads: alice *\n'),
+            uidOf: (name) => switch (name) {
+              'alice' => alice,
+              'bob' => bob,
+              _ => null,
+            },
+          ),
+          socket,
+        );
+        final started = ObjectId.of(bytesOf(object(3))).hex;
+        expect(object(3), startsWith('started\n'));
+        expect(
+          object(4),
+          'kinds-each-user-may-send\n-\n'
+          '$started\n7001 turn witnessed\n7002 turn\n',
+        );
+        final read = KindsEachUserMaySend.parse(
+          bytesOf(object(4).substring('kinds-each-user-may-send\n-\n'.length)),
+        )!;
+        expect(read.sendersOf(Kind.parse('turn')!), {alice, bob});
+        expect(read.sendersOf(Kind.parse('witnessed')!), {alice});
+      },
+    );
+
+    test('no sender may write one, and no table may let one', () async {
+      expect(
+        await send(socket, 'kinds-each-user-may-send\n-\nforged'),
+        startsWith('refused'),
+      );
+      expect(count(), 2);
+      expect(
+        () => SenderTable.parse(bytesOf('$me kinds-each-user-may-send\n')),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('only the service writes kinds-each-user-may-send'),
+          ),
+        ),
+      );
+    });
+
+    test('one whose bytes are lost is kept again at the next start', () async {
+      final kinds = ObjectId.of(bytesOf(object(2))).hex;
+      final lost = File(
+        '${dir.path}/objects/${kinds.substring(0, 2)}/${kinds.substring(2)}',
+      );
+      final bytes = lost.readAsBytesSync();
+      await service.close();
+      lost.deleteSync();
+      service = await start('$me turn witnessed\nroot decided\n');
+      expect(lost.readAsBytesSync(), bytes);
+      // Only the new start's two entries were added.
+      expect(count(), 4);
+      expect(object(4), startsWith('kinds-each-user-may-send\n'));
+    });
+  });
+
   test('adds what a sender may write, exactly as sent', () async {
     final answer = await send(socket, 'turn\n-\nhello');
     // The id is the sha256 of the bytes sent, which the sender can compute.
     expect(answer, 'ok ${ObjectId.of(bytesOf('turn\n-\nhello')).hex}');
-    expect(object(2), 'turn\n-\nhello');
+    expect(object(3), 'turn\n-\nhello');
   });
 
   group('duplicates', () {
     test('refuses bytes the logbook already holds, naming them', () async {
       final a = (await send(socket, 'turn\n-\nsame')).substring(3);
       expect(await send(socket, 'turn\n-\nsame'), 'refused duplicate $a');
-      expect((service.record.check() as Intact).count, 2);
+      expect((service.record.check() as Intact).count, 3);
     });
 
     test(
@@ -188,27 +256,28 @@ void main() {
         await service.close();
         service = await start('$me turn witnessed\nroot decided\n');
       }
+      // Each start is a started and its kinds-each-user-may-send.
       final first = ObjectId.of(bytesOf(object(1))).hex;
-      final second = ObjectId.of(bytesOf(object(2))).hex;
+      final second = ObjectId.of(bytesOf(object(3))).hex;
       expect(
-        object(2),
+        object(3),
         'started\n$first\n${withReader('$me turn witnessed\nroot decided\n')}',
       );
-      expect(object(3), startsWith('started\n$second\n'));
+      expect(object(5), startsWith('started\n$second\n'));
     });
   });
 
   test('refuses a kind its sender may not write, and adds nothing', () async {
     expect(await send(socket, 'decided\n-\nnot mine'), startsWith('refused'));
     expect(await send(socket, 'started\n-\nnot mine'), startsWith('refused'));
-    expect((service.record.check() as Intact).count, 1);
+    expect((service.record.check() as Intact).count, 2);
   });
 
   test('refuses a sender not in the table', () async {
     await service.close();
     service = await start('root turn\n');
     expect(await send(socket, 'turn\n-\nhello'), startsWith('refused'));
-    expect((service.record.check() as Intact).count, 2);
+    expect((service.record.check() as Intact).count, 4);
   });
 
   test('refuses a request with no header', () async {
@@ -249,7 +318,7 @@ void main() {
     await client.close().then<void>((_) {}, onError: (_) {});
     await ended;
     expect(await answer, isEmpty);
-    expect(File('${dir.path}/entries').lengthSync() ~/ 96, 2);
+    expect(File('${dir.path}/entries').lengthSync() ~/ 96, 4);
   });
 
   group('the read socket', () {
@@ -359,9 +428,9 @@ void main() {
         'of its refusal', () async {
       final reader = await Reader.open(readSocket, 'turn\n-\nsneaked in');
       expect(await reader.next(), 'refused not-a-request');
-      expect(count(), 2);
-      expect(object(2), startsWith('read-refused\n-\n'));
-      expect(object(2), contains('"refused":"not-a-request"'));
+      expect(count(), 3);
+      expect(object(3), startsWith('read-refused\n-\n'));
+      expect(object(3), contains('"refused":"not-a-request"'));
     });
 
     test('ends a subscription with failed when an entry it is owed cannot be '
@@ -447,6 +516,7 @@ void main() {
     test('a reader that stops reading holds up no other, '
         'and gets everything once it reads again', () async {
       final started = ObjectId.of(bytesOf(object(1))).hex;
+      final kindsEachUserMaySend = ObjectId.of(bytesOf(object(2))).hex;
       // Nothing reads this one until every entry is written: once the kernel's
       // buffer is full, its batches wait in the service.
       final stalled = await Reader.open(readSocket, 'subscribe * from start');
@@ -461,6 +531,7 @@ void main() {
         turns.addAll(await writeTurns(1));
         expect(((await live.next())! as Frame).hash, turns.last);
       }
+      expect(((await stalled.next())! as Frame).hash, kindsEachUserMaySend);
       expect(((await stalled.next())! as Frame).hash, stalledRecord);
       expect(await stalled.next(), 'caught-up $stalledRecord');
       expect(((await stalled.next())! as Frame).hash, liveRecord);
@@ -573,7 +644,7 @@ void main() {
       final b = (await send(socket, 'turn\n$a\nb')).substring(3);
       expect(await send(socket, 'turn\n$a\nfork'), 'refused not-tip $b');
       expect(await send(socket, 'turn\n$b\nc'), startsWith('ok '));
-      expect((service.record.check() as Intact).count, 4);
+      expect((service.record.check() as Intact).count, 5);
     });
 
     test('chains are separate: each "-" starts one', () async {
@@ -597,7 +668,7 @@ void main() {
       await service.close();
       service = await start('$me turn\n');
       final first = ObjectId.of(bytesOf(object(1))).hex;
-      expect(object(4), 'started\n$first\n${withReader('$me turn\n')}');
+      expect(object(5), 'started\n$first\n${withReader('$me turn\n')}');
       expect(await send(socket, 'turn\n$a\nfork'), 'refused not-tip $b');
       expect(await send(socket, 'turn\n$b\nc'), startsWith('ok '));
     });
@@ -739,7 +810,7 @@ void main() {
         await service.close();
         service = await start('$me $sends\none-user: $me\n');
         expect(
-          object(count()),
+          object(count() - 1),
           allOf(startsWith('started\n'), contains('one-user: $me\n')),
         );
         final a = ok(
@@ -1014,8 +1085,9 @@ void main() {
           final entries = File('${dir.path}/entries').lengthSync();
           service = await startFinding({'loop-1': myUid, 'suit-1': 5001});
           expect(uidsEntries(), [uidsBody(a, myUid, 5001)]);
-          // Only the new start was added: the lost entry was kept, not added twice.
-          expect(File('${dir.path}/entries').lengthSync(), entries + 96);
+          // Only the new start's two entries were added: the lost entry was
+          // kept, not added twice.
+          expect(File('${dir.path}/entries').lengthSync(), entries + 2 * 96);
           expect(await send(socket, 'turn\n$a\nx'), startsWith('ok '));
         },
       );
@@ -2077,14 +2149,17 @@ void main() {
       test('* reads every kind, and the started entries', () async {
         await startReading('5001 turn witnessed\nreads: 5002 *\n');
         final got = await subscribeAs(5002, 'subscribe * from start');
-        // The suite's own start, the start for this group, this one, and
-        // this subscription's record.
+        // The suite's own start, the start for this group, this one, each
+        // with the kinds its users may send, and this subscription's record.
         expect(got.whereType<Frame>().map((f) => f.kind), [
           'started',
+          'kinds-each-user-may-send',
           'started',
+          'kinds-each-user-may-send',
           'turn',
           'witnessed',
           'started',
+          'kinds-each-user-may-send',
           'read-accepted',
         ]);
       });
@@ -2343,8 +2418,8 @@ void main() {
         late.destroy();
         expect(answer.takeBytes(), isEmpty);
         service = await start('$me turn\n');
-        // Its start is the only entry since.
-        expect(count(), held + 1);
+        // Its start's two entries are the only ones since.
+        expect(count(), held + 2);
       });
 
       test('a user the kernel cannot name is recorded as no user', () async {
@@ -2473,7 +2548,7 @@ void main() {
       expect(socket.existsSync(), isFalse);
       expect(readSocket.existsSync(), isFalse);
       // Nothing was added: the check comes before the logbook is read.
-      expect((logbook.check() as Intact).count, 1);
+      expect((logbook.check() as Intact).count, 2);
       logbook.close();
       service = await start('$me turn\n');
     });

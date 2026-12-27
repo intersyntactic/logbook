@@ -14,6 +14,7 @@ export 'src/attached_body.dart';
 export 'src/dispatch.dart';
 export 'src/entry.dart';
 export 'src/kind.dart';
+export 'src/kinds_each_user_may_send.dart';
 export 'src/take_body.dart';
 export 'src/user_id.dart';
 export 'src/write_answer.dart';

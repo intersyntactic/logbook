@@ -24,7 +24,11 @@
 /// reports it, never from the request. On every start it adds an entry of
 /// kind `started` holding the sender table in force, so the logbook shows
 /// who was allowed to write what. Each `started` names the one before it as
-/// previous, so no two are the same bytes. Which names exist is the table's to say,
+/// previous, so no two are the same bytes. Straight after it, the service
+/// adds a [Kind.kindsEachUserMaySend] root naming that `started`: the kinds
+/// each user may send under its table, by the uids the service found for
+/// them, so a reader checks what is enforced without looking a name up.
+/// Which names exist is the table's to say,
 /// and every kind means nothing to the service but two.
 ///
 /// A trajectory's chain is owned. An entry of kind
@@ -891,6 +895,11 @@ final class LogbookService {
       service._load();
       service._healStarted();
       service._append(Kind.started, service._lastStarted, senders.bytes);
+      service._append(
+        Kind.kindsEachUserMaySend,
+        null,
+        _bodyOf(service._kindsEachUserMaySendEntry()!),
+      );
       service._recordMissingUids();
     } on Object {
       // Both listeners are released before any file is touched, so a file
@@ -1142,7 +1151,23 @@ final class LogbookService {
   void _healStarted() {
     final bytes = _entryBytes(Kind.started, _lastStarted, _senders.bytes);
     if (_holes.contains(ObjectId.of(bytes)) && record.keep(bytes)) _load();
+    if (_kindsEachUserMaySendEntry() case final kinds?
+        when _holes.contains(ObjectId.of(kinds)) && record.keep(kinds)) {
+      _load();
+    }
   }
+
+  /// The `kinds-each-user-may-send` entry for the last `started`, under this
+  /// start's table: the kinds each user may send, by the uids the table
+  /// found. Null when the logbook holds no `started`.
+  Uint8List? _kindsEachUserMaySendEntry() => switch (_lastStarted) {
+    final started? => _entryBytes(
+      Kind.kindsEachUserMaySend,
+      null,
+      KindsEachUserMaySend.of(started, _senders._kinds).encode(),
+    ),
+    null => null,
+  };
 
   void _index(ObjectId entry, _Header header) {
     _at[entry] = _order.length;

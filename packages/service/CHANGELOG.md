@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Every start adds a `kinds-each-user-may-send` entry** straight after its
+  `started`, recording the kinds each user may send under that table by the
+  uids the service found, so the flight director can check who may send its
+  kinds against what is enforced. A lost one is kept again at the next
+  start while the table is unchanged, as `started` is. A reader whose
+  `reads:` line lists kinds must add `kinds-each-user-may-send` to read it.
+
 ## 0.18.0
 
 Breaking: is_logbook is now **is_logbook_service**, and the record it
