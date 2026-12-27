@@ -1436,7 +1436,8 @@ final class LogbookService {
   /// Under an `Allow` only the user whose take took it may, from its live
   /// driver process, so no driver writes under another's call, and only
   /// until an entry follows the take. A driver's user may attach nowhere
-  /// else. A hole after the chain's tip may be the entry that ended the take.
+  /// else. A hole after the chain's tip may be the take, or the entry that
+  /// ended it.
   WriteRefusal? _refuseAttachingAs(
     UserId user,
     ObjectId start,
@@ -1457,6 +1458,9 @@ final class LogbookService {
       return _refuseOnceEnded(trajectory);
     }
     final taken = allowed.taken;
+    if (taken == null && driver == allowed.driver) {
+      if (_holeOn(start) case final hole?) return RefusedHole(hole);
+    }
     if (taken == null || taken.user != user || !taken.open) {
       return const RefusedWithoutDetail(.notOwner);
     }
@@ -1923,7 +1927,11 @@ final class LogbookService {
     if (outcome) return const RefusedWithoutDetail(.outcomeNotRoot);
     // An attaching root starts a chain its parent's trajectory owns, which
     // the attach rules below govern, never an `extends:` line.
-    if (!_attaching.contains(kind)) return _senders.refuseRoot(kind);
+    // The table in force says so too: `_attaching` is read from the last
+    // `started` whose bytes are here, which may be an earlier run's.
+    if (!_attaching.contains(kind) && !_senders.attachesAs(kind)) {
+      return _senders.refuseRoot(kind);
+    }
     final parent = _parentIn(body);
     if (parent == null) return const RefusedWithoutDetail(.noParent);
     final start = _chainOf[parent];

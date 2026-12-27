@@ -4103,6 +4103,44 @@ void main() {
           },
         );
 
+        test(
+          'a hole that may be the take holds its driver, and heals',
+          () async {
+            final d = await allowed();
+            final t = ok(await sendAs(web, take(d, web)));
+            await service.close();
+            final lost = File(
+              '${dir.path}/objects/${t.substring(0, 2)}/${t.substring(2)}',
+            );
+            lost.deleteSync();
+            await startWith(given);
+            expect(await sendAs(web, piece(d)), 'refused hole $t');
+            expect(await sendAs(files, piece(d)), 'refused not-owner');
+            expect(await sendAs(web, take(d, web)), 'ok $t');
+            ok(await sendAs(web, piece(d)));
+          },
+        );
+
+        test('still goes through the attach rules when this run\'s started '
+            'is lost', () async {
+          final started = [
+            for (var n = 1; n <= count(); n++)
+              if (object(n).startsWith('started\n')) object(n),
+          ].last;
+          final id = ObjectId.of(bytesOf(started)).hex;
+          File('${dir.path}/objects/${id.substring(0, 2)}/${id.substring(2)}')
+              .deleteSync();
+          // A write that fails makes the service read the logbook back, where
+          // the last `started` it can read has no attaches-as: line.
+          setObjectsWritable(false);
+          expect(
+            await sendAs(loop, 'proposed\n$tip\nfails'),
+            isNot(startsWith('ok ')),
+          );
+          setObjectsWritable(true);
+          expect(await sendAs(web, piece(expectedA)), 'refused parent-unowned');
+        });
+
         test('the docking station attaches to a deny, once', () async {
           final denied = ok(
             await sendAs(
