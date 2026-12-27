@@ -43,7 +43,9 @@
 /// its mission, and one of kind [Kind.trajectoryClosed] every chain of one
 /// trajectory, even one whose users are not assigned yet. A kind the table
 /// lists as attaching starts a chain that names its parent entry on its
-/// first body line, and belongs to that entry's trajectory. Every other chain
+/// first body line, and belongs to that entry's trajectory: its loop user
+/// writes one, or, for a kind on an `attaches-as:` line, the users that line
+/// names, and under an `Allow` only the one whose take took it. Every other chain
 /// takes an entry from any user the table lets send its kind, when an
 /// `extends:` line lets that kind follow the entry it names (see
 /// [SenderTable]). Who owns what is read back from the logbook on every
@@ -146,6 +148,14 @@ enum OwnershipKind {
 /// that entry's trajectory (see [LogbookService]). No user name holds a
 /// `:`, so the line cannot be read as a user's.
 ///
+/// A line `attaches-as: <kind> <users>` lets those users, rather than a
+/// trajectory's loop user, write `<kind>` as an attaching root, and only as
+/// a root. Under an `Allow`'s chain only the user whose take took it may, from
+/// its live driver process, until something follows the take; a user a
+/// `driver:` line names may attach nowhere else. The kind is on one such line
+/// and not on `attaching:`, and the users the table gives it are exactly
+/// the ones the line names.
+///
 /// A line `reads: <user> <kinds>` lets that user read every entry of those
 /// kinds on the read socket; `*` alone is every kind, including entries with
 /// no header. A user no `reads:` or `driver:` line names reads nothing.
@@ -192,6 +202,7 @@ final class SenderTable {
     this.bytes,
     this._kinds,
     this.attaching,
+    this._attachesAs,
     this._reads,
     this._oneUser,
     this._mayFollow,
@@ -205,8 +216,11 @@ final class SenderTable {
   final Uint8List bytes;
   final Map<UserId, Set<SenderWritableKind>> _kinds;
 
-  /// The kinds that attach.
+  /// The kinds a trajectory's loop user attaches.
   final Set<SenderWritableKind> attaching;
+
+  /// The kinds an `attaches-as:` line names, which its users attach.
+  final Set<SenderWritableKind> _attachesAs;
 
   final Map<UserId, _KindsRead> _reads;
 
@@ -231,6 +245,7 @@ final class SenderTable {
   final Map<DriverName, UserId> _suitOf;
 
   static const _attachingLabel = 'attaching:';
+  static const _attachesAsLabel = 'attaches-as:';
   static const _readsLabel = 'reads:';
   static const _oneUserLabel = 'one-user:';
   static const _extendsLabel = 'extends:';
@@ -277,6 +292,7 @@ final class SenderTable {
   }) {
     final kinds = <UserId, Set<SenderWritableKind>>{};
     final attaching = <SenderWritableKind>{};
+    final attachesAs = <SenderWritableKind, ({Set<UserId> users, int line})>{};
     final reads = <UserId, _KindsRead>{};
     UserName? oneUser;
     final mayFollow = <SenderWritableKind, _MayFollow>{};
@@ -307,6 +323,27 @@ final class SenderTable {
           }
           attaching.add(kind);
         }
+        continue;
+      }
+      if (words.first == _attachesAsLabel) {
+        final kind = _writable(words[1], n + 1);
+        if (_placedByService(kind) || OwnershipKind.of(kind) != null) {
+          throw FormatException('line ${n + 1}: $kind cannot attach');
+        }
+        if (words.length < 3) {
+          throw FormatException('line ${n + 1}: $kind names no users');
+        }
+        if (attachesAs.containsKey(kind)) {
+          throw FormatException('line ${n + 1}: $kind is named twice');
+        }
+        attachesAs[kind] = (
+          users: {
+            for (final name in words.skip(2))
+              uidOf(name) ??
+                  (throw FormatException('line ${n + 1}: no user $name')),
+          },
+          line: n + 1,
+        );
         continue;
       }
       if (words.first == _readsLabel) {
@@ -472,6 +509,24 @@ final class SenderTable {
         (kinds[user] ??= {}).add(kind);
       }
     }
+    for (final MapEntry(key: kind, value: (:users, :line))
+        in attachesAs.entries) {
+      if (attaching.contains(kind)) {
+        throw FormatException('line $line: $kind is on attaching: too');
+      }
+      for (final user in users) {
+        if (!(kinds[user]?.contains(kind) ?? false)) {
+          throw FormatException('line $line: user $user may not send $kind');
+        }
+      }
+      for (final MapEntry(key: user, value: sent) in kinds.entries) {
+        if (sent.contains(kind) && !users.contains(user)) {
+          throw FormatException(
+            'line $line: user $user may send $kind and is not named',
+          );
+        }
+      }
+    }
     final drivers = {for (final u in driverOf.values) u.driver};
     for (final MapEntry(key: driver, value: line) in [
       ...driverReadsLine.entries,
@@ -495,6 +550,7 @@ final class SenderTable {
       Uint8List.fromList(bytes).asUnmodifiableView(),
       kinds,
       attaching,
+      attachesAs.keys.toSet(),
       reads,
       oneUser,
       mayFollow,
@@ -515,10 +571,12 @@ final class SenderTable {
   /// it cannot read attaches nothing.
   static Set<SenderWritableKind> attachingIn(Uint8List bytes) => {
     for (final line in utf8.decode(bytes, allowMalformed: true).split('\n'))
-      if (line.trim().split(RegExp(r'\s+')) case [
-        _attachingLabel,
-        ...final words,
-      ])
+      if (switch (line.trim().split(RegExp(r'\s+'))) {
+            [_attachingLabel, ...final words] => words,
+            [_attachesAsLabel, final word, ...] => [word],
+            _ => null,
+          }
+          case final words?)
         for (final word in words)
           if (Kind.parse(word) case final kind?
               when OwnershipKind.of(kind) == null)
@@ -543,6 +601,9 @@ final class SenderTable {
     ),
     _MayFollow() || null => null,
   };
+
+  /// Whether an `attaches-as:` line names [kind].
+  bool attachesAs(Kind kind) => _attachesAs.contains(kind);
 
   /// Whether the logbook holds one entry of [kind] at most.
   bool once(Kind kind) => _once.contains(kind);
@@ -1355,12 +1416,57 @@ final class LogbookService {
         _ when trajectory.loopUser != user => const RefusedWithoutDetail(
           .notOwner,
         ),
+        _ => _refuseOnceEnded(trajectory),
+      };
+
+  /// Why nothing more goes on [trajectory]: its mission ended or it closed.
+  /// Null while it is open.
+  WriteRefusal? _refuseOnceEnded(_Trajectory trajectory) =>
+      switch (trajectory) {
         _ when _endedMissions.contains(trajectory.mission) =>
           RefusedMissionEnded(trajectory.mission.asObjectId),
         _ when _closedTrajectories.contains(trajectory.id) =>
           RefusedTrajectoryClosed(trajectory.id.asObjectId),
         _ => null,
       };
+
+  /// Why [user], whom an `attaches-as:` line names, may not attach a root to
+  /// an entry on the chain [start] begins, on [trajectory]; null when it may.
+  ///
+  /// Under an `Allow` only the user whose take took it may, from its live
+  /// driver process, so no driver writes under another's call, and only
+  /// until an entry follows the take. A driver's user may attach nowhere
+  /// else. A hole after the chain's tip may be the entry that ended the take.
+  WriteRefusal? _refuseAttachingAs(
+    UserId user,
+    ObjectId start,
+    _Trajectory trajectory,
+    _SenderProcess process,
+  ) {
+    final driver = _senders.driverOf(user)?.driver;
+    final allowed = switch (_ownerAt(start)) {
+      final _DecisionChain chain when chain.allow != null => chain,
+      _DecisionChain() ||
+      _ServiceChain() ||
+      _NoTrajectory() ||
+      _OwnedByTrajectory() ||
+      _OwnerUnread() => null,
+    };
+    if (allowed == null) {
+      if (driver != null) return const RefusedWithoutDetail(.notOwner);
+      return _refuseOnceEnded(trajectory);
+    }
+    final taken = allowed.taken;
+    if (taken == null || taken.user != user || !taken.open) {
+      return const RefusedWithoutDetail(.notOwner);
+    }
+    if (driver != allowed.driver) {
+      return const RefusedWithoutDetail(.notAUserOfTheDriver);
+    }
+    if (_refuseOnceEnded(trajectory) case final refusal?) return refusal;
+    if (_holeOn(start) case final hole?) return RefusedHole(hole);
+    return _refuseDriverProcess(user, process);
+  }
 
   /// Why [user] may not extend [chain], a decision's chain, with an entry
   /// that is not a take; null when it may. Another decision on it
@@ -1778,6 +1884,10 @@ final class LogbookService {
     final assigns = ownership == OwnershipKind.usersAssignedToTrajectory;
     final outcome = kind == Kind.outcomeOfProposedAction;
     if (header.previous case final previous?) {
+      // Only ever a root, so each one went through the attach rules.
+      if (_senders.attachesAs(kind)) {
+        return const RefusedWithoutDetail(.kindMayNotFollow);
+      }
       if (assigns) return const RefusedWithoutDetail(.usersAssignedNotRoot);
       if (ownership == OwnershipKind.driverVersionExpected) {
         return _refuseVersionFollowing(previous, body);
@@ -1824,7 +1934,9 @@ final class LogbookService {
       // A hole may be the trajectory's close or its mission's end, which
       // no extension check sees for a new chain.
       _OwnedByTrajectory(:final trajectory) =>
-        _owned(user, trajectory) ??
+        (_senders.attachesAs(kind)
+                ? _refuseAttachingAs(user, start, trajectory, process)
+                : _owned(user, trajectory)) ??
             switch (_firstHoleAfter(_latestOwnedBy(trajectory))) {
               final hole? => RefusedHole(hole),
               null => null,
