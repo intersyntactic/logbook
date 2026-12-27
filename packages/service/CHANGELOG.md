@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- On is_logbook_vocabulary ^0.12.0.
+- On is_logbook_vocabulary ^0.12.0, is_unix_socket_user_check ^0.6.0 and
+  is_driver_version_check ^0.11.0.
 - **Every start adds a `kinds-each-user-may-send` entry** straight after its
   `started`, recording the kinds each user may send under that table by the
   uids the service found, so the flight director can check who may send its
