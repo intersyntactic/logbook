@@ -241,6 +241,34 @@ is that trajectory's loop user, and it closes with the trajectory's mission:
     loop-launcher users-assigned-to-trajectory
     docking-station mission-ended trajectory-closed
 
+An `attaches-as:` line lets named users, rather than the trajectory's loop
+user, attach a kind:
+
+    attaches-as: ask-whether-to-go-on docking-station
+    attaches-as: model-text-piece claude-driver gpt-driver
+
+Such an entry is refused as any attaching root is (`no-parent`,
+`unknown <id>`, `hole <id>`, `parent-unowned`, `mission-ended <id>`,
+`trajectory-closed <id>`), and also:
+
+- On the chain of an `Allow`, only the user whose take took it may attach,
+  from its live driver process in its unit (`not-in-the-driver-unit`,
+  `taking-driver-process-alive`), and only until an entry follows the take.
+  Anyone else, or later, is refused `not-owner`. So a piece of a model's
+  answer always comes from the driver that took the call, and never after
+  the call's outcome.
+- A user a `driver:` line names may attach nowhere else: under a turn, a
+  deny or another user's take it is refused `not-owner`.
+- It is only ever a root. As an extension of any chain it is refused
+  `kind-may-not-follow`.
+
+The service checks the parent line, not the rest of the body: what else the
+body says of the call is the writer's own word. The table is refused unless
+the users it gives the kind are exactly the ones the line names, and when
+the kind is on `attaching:` too, on a second `attaches-as:` line, or one
+whose place the service decides (those an `extends:` line may not name,
+`mission-ended` and `trajectory-closed`).
+
 ### Which kind may follow which
 
 A chain no trajectory owns is open to every user the table lets send some
@@ -519,8 +547,8 @@ unit, so every take is refused `not-in-the-driver-unit`.
 
 Who owns what is read back from the logbook on every start, so a restart
 refuses exactly what the service refused before it. Each attached chain is
-judged by the `attaching:` line of the table in force when it was added,
-which the `started` entry before it holds.
+judged by the `attaching:` and `attaches-as:` lines of the table in force
+when it was added, which the `started` entry before it holds.
 
 A test can start the service with users this machine does not have, by
 passing `LogbookService.start` a `uidOf` that maps names to uids. That

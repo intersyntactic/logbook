@@ -2919,6 +2919,50 @@ void main() {
       expect(() => table.bytes[0] = 0x78, throwsUnsupportedError);
     });
 
+    test('takes an attaches-as: line whose users are exactly those given '
+        'the kind, wherever it stands', () {
+      SenderTable.parse(bytesOf('attaches-as: piece 1 2\n1 piece\n2 piece\n'));
+      SenderTable.parse(bytesOf('1 piece\n2 piece\nattaches-as: piece 1 2\n'));
+      for (final (bad, why) in [
+        ('attaches-as:\n', 'has no kinds'),
+        ('attaches-as: piece\n1 piece\n', 'names no users'),
+        ('attaches-as: piece 1\n', 'user 1 may not send piece'),
+        ('attaches-as: piece 1\n1 piece\n2 piece\n', 'user 2 may send piece'),
+        ('2 piece\n1 piece\nattaches-as: piece 1\n', 'user 2 may send piece'),
+        ('attaches-as: piece 1 x-no-one\n1 piece\n', 'no user x-no-one'),
+        (
+          'attaches-as: piece 1\nattaches-as: piece 1\n1 piece\n',
+          'named twice',
+        ),
+        ('attaches-as: piece 1\nattaching: piece\n1 piece\n', 'on attaching:'),
+        ('attaching: piece\nattaches-as: piece 1\n1 piece\n', 'on attaching:'),
+        for (final kind in [
+          'users-assigned-to-trajectory',
+          'mission-ended',
+          'trajectory-closed',
+          'flight-director-decision-on-action',
+          'take',
+          'driver-version-expected',
+          'outcome-of-proposed-action',
+        ])
+          ('attaches-as: $kind 1\n1 $kind\n', 'cannot attach'),
+        for (final kind in ['started', 'kinds-each-user-may-send'])
+          ('attaches-as: $kind 1\n', 'only the service writes'),
+      ]) {
+        expect(
+          () => SenderTable.parse(bytesOf(bad)),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains(why),
+            ),
+          ),
+          reason: bad,
+        );
+      }
+    });
+
     test('takes comments and blank lines', () {
       SenderTable.parse(bytesOf('# who may write what\n\n$me turn\n'));
     });
@@ -3865,6 +3909,264 @@ void main() {
         ok(await sendAs(web, outcome(t, 'ran it')));
         // The same bytes again: its own earlier take landed.
         expect(await sendAs(web, take(d, web)), 'refused duplicate $t');
+      });
+
+      group('attaches-as:', () {
+        const station = 5008;
+        const pieces = ['model-text-piece', 'model-text-retracted'];
+        const ask = 'ask-whether-to-go-on';
+        const readable = '${table}reads: $flightDirector *\n';
+        final given =
+            '$readable'
+            '$web ${pieces.join(' ')}\n$files ${pieces.join(' ')}\n'
+            '$station $ask\n'
+            'attaches-as: ${pieces.first} $web $files\n'
+            'attaches-as: ${pieces.last} $web $files\n'
+            'attaches-as: $ask $station\n';
+        String piece(String on, {String kind = 'model-text-piece'}) =>
+            '$kind\n-\n$on\n{"text":"hi"}';
+        String close() =>
+            'trajectory-closed\n-\n{"trajectory":"$trajectory","outcome":"x"}';
+
+        /// The trajectory the read socket says [entry] belongs to.
+        Future<String> trajectoryOf(String entry) async =>
+            switch (await readAs(flightDirector, 'get $entry')) {
+              final Frame frame => frame.trajectory,
+              final other => fail('$other'),
+            };
+
+        /// An `Allow` to files on a fresh proposal, taken by it.
+        Future<String> takenByFiles() async {
+          tip = ok(await sendAs(loop, 'proposed\n$tip\nfor files'));
+          final d = ok(await sendAs(flightDirector, allow(tip, 'files')));
+          pid = 200;
+          ok(await sendAs(files, take(d, files)));
+          pid = 100;
+          return d;
+        }
+
+        setUp(() async {
+          await startWith(given);
+          ok(
+            await sendAs(
+              flightDirector,
+              expectVersion('a' * 40, driver: 'files'),
+            ),
+          );
+        });
+
+        test('each driver attaches both kinds under the call it took, '
+            'and under no other', () async {
+          final webs = await allowed();
+          expect(await sendAs(web, piece(webs)), 'refused not-owner');
+          final t = ok(await sendAs(web, take(webs, web)));
+          final filess = await takenByFiles();
+          for (final kind in pieces) {
+            final p = ok(await sendAs(web, piece(webs, kind: kind)));
+            expect(await trajectoryOf(p), trajectory);
+            // The flight director can rule on it: an Allow needs an entry a
+            // trajectory owns.
+            ok(await sendAs(flightDirector, allow(p, 'web')));
+            expect(
+              await sendAs(web, piece(filess, kind: kind)),
+              'refused not-owner',
+            );
+            pid = 200;
+            ok(await sendAs(files, piece(filess, kind: kind)));
+            expect(
+              await sendAs(files, '${piece(webs, kind: kind)} files'),
+              'refused not-owner',
+            );
+            pid = 100;
+          }
+          // Pieces end nothing: the take still takes its outcome.
+          ok(await sendAs(web, outcome(t, 'ran it')));
+        });
+
+        test('nothing attaches once something follows the take', () async {
+          final d = await allowed();
+          final t = ok(await sendAs(web, take(d, web)));
+          ok(await sendAs(web, piece(d)));
+          ok(await sendAs(web, outcome(t, 'ran it')));
+          expect(await sendAs(web, piece(d)), startsWith('refused dup'));
+          expect(
+            await sendAs(web, piece(d, kind: pieces.last)),
+            'refused not-owner',
+          );
+        });
+
+        test('a driver attaches nowhere but under its take', () async {
+          final denied = ok(
+            await sendAs(
+              flightDirector,
+              'flight-director-decision-on-action\n-\n$request\n\ndenied',
+            ),
+          );
+          for (final on in [proposal, request, denied]) {
+            expect(await sendAs(web, piece(on)), 'refused not-owner');
+          }
+          expect(await sendAs(web, piece(expectedA)), 'refused parent-unowned');
+          expect(
+            await sendAs(web, piece('ab' * 32)),
+            'refused unknown ${'ab' * 32}',
+          );
+          expect(
+            await sendAs(web, 'model-text-piece\n-\nhi'),
+            'refused no-parent',
+          );
+        });
+
+        test('only as a root, so none ends the take', () async {
+          final d = await allowed();
+          final t = ok(await sendAs(web, take(d, web)));
+          final p = ok(await sendAs(web, piece(d)));
+          for (final previous in [t, p]) {
+            expect(
+              await sendAs(web, 'model-text-piece\n$previous\n$d\nx'),
+              'refused kind-may-not-follow',
+            );
+          }
+          ok(await sendAs(web, outcome(t, 'ran it')));
+        });
+
+        test('only from the driver\'s live process, in its unit', () async {
+          final d = await allowed();
+          ok(await sendAs(web, take(d, web)));
+          pid = 101;
+          expect(
+            await sendAs(web, piece(d)),
+            'refused taking-driver-process-alive',
+          );
+          unitOf[web] = 'agent.service';
+          expect(await sendAs(web, piece(d)), 'refused not-in-the-driver-unit');
+          // A rerun, once the first process has ended.
+          unitOf[web] = 'web-driver.service';
+          ended.add(100);
+          ok(await sendAs(web, piece(d)));
+        });
+
+        test('not once the table gives its user another driver', () async {
+          final d = await allowed();
+          ok(await sendAs(web, take(d, web)));
+          await startWith(
+            given.replaceFirst(
+              'driver: web $web=web-driver.service',
+              'driver: web 5009=other-web.service\n'
+                  'driver: moved $web=web-driver.service',
+            ),
+          );
+          expect(
+            await sendAs(web, piece(d)),
+            'refused not-a-user-of-the-driver',
+          );
+        });
+
+        test('nothing attaches once the trajectory closes, and the take '
+            'still ends', () async {
+          final d = await allowed();
+          final t = ok(await sendAs(web, take(d, web)));
+          ok(await sendAs(flightDirector, close()));
+          expect(
+            await sendAs(web, piece(d)),
+            'refused trajectory-closed $trajectory',
+          );
+          ok(await sendAs(web, outcome(t, 'ran it')));
+        });
+
+        test('a restart keeps the taker and what attached', () async {
+          final d = await allowed();
+          ok(await sendAs(web, take(d, web)));
+          final p = ok(await sendAs(web, piece(d)));
+          // A table without the lines: the piece stays the trajectory's.
+          await startWith(readable);
+          expect(await trajectoryOf(p), trajectory);
+          await startWith(given);
+          expect(await sendAs(files, piece(d)), 'refused duplicate $p');
+          ok(await sendAs(web, piece(d, kind: pieces.last)));
+          expect(await sendAs(files, '${piece(d)} there'), 'refused not-owner');
+        });
+
+        test(
+          'a hole after the take holds it: the outcome may be lost',
+          () async {
+            final d = await allowed();
+            final t = ok(await sendAs(web, take(d, web)));
+            final o = ok(await sendAs(web, outcome(t, 'ran it')));
+            // The trajectory goes on, so only the take's own chain is in doubt.
+            tip = ok(await sendAs(loop, 'proposed\n$tip\nmore'));
+            await service.close();
+            File('${dir.path}/objects/${o.substring(0, 2)}/${o.substring(2)}')
+                .deleteSync();
+            await startWith(given);
+            expect(await sendAs(web, piece(d)), 'refused hole $o');
+          },
+        );
+
+        test(
+          'a hole that may be the take holds its driver, and heals',
+          () async {
+            final d = await allowed();
+            final t = ok(await sendAs(web, take(d, web)));
+            await service.close();
+            final lost = File(
+              '${dir.path}/objects/${t.substring(0, 2)}/${t.substring(2)}',
+            );
+            lost.deleteSync();
+            await startWith(given);
+            expect(await sendAs(web, piece(d)), 'refused hole $t');
+            expect(await sendAs(files, piece(d)), 'refused not-owner');
+            expect(await sendAs(web, take(d, web)), 'ok $t');
+            ok(await sendAs(web, piece(d)));
+          },
+        );
+
+        test('still goes through the attach rules when this run\'s started '
+            'is lost', () async {
+          final started = [
+            for (var n = 1; n <= count(); n++)
+              if (object(n).startsWith('started\n')) object(n),
+          ].last;
+          final id = ObjectId.of(bytesOf(started)).hex;
+          File('${dir.path}/objects/${id.substring(0, 2)}/${id.substring(2)}')
+              .deleteSync();
+          // A write that fails makes the service read the logbook back, where
+          // the last `started` it can read has no attaches-as: line.
+          setObjectsWritable(false);
+          expect(
+            await sendAs(loop, 'proposed\n$tip\nfails'),
+            isNot(startsWith('ok ')),
+          );
+          setObjectsWritable(true);
+          expect(await sendAs(web, piece(expectedA)), 'refused parent-unowned');
+        });
+
+        test('the docking station attaches to a deny, once', () async {
+          final denied = ok(
+            await sendAs(
+              flightDirector,
+              'flight-director-decision-on-action\n-\n$request\n\nhops spent',
+            ),
+          );
+          final a = ok(await sendAs(station, '$ask\n-\n$denied\n'));
+          expect(await trajectoryOf(a), trajectory);
+          expect(
+            await sendAs(station, '$ask\n-\n$denied\n'),
+            'refused duplicate $a',
+          );
+          final d = await allowed();
+          expect(await sendAs(station, '$ask\n-\n$d\n'), 'refused not-owner');
+          ok(await sendAs(web, take(d, web)));
+          expect(await sendAs(station, '$ask\n-\n$d\n'), 'refused not-owner');
+          expect(
+            await sendAs(loop, '$ask\n-\n$denied\n'),
+            startsWith('refused'),
+          );
+          ok(await sendAs(flightDirector, close()));
+          expect(
+            await sendAs(station, '$ask\n-\n$denied\nlate'),
+            'refused trajectory-closed $trajectory',
+          );
+        });
       });
 
       test('a take follows an Allow and nothing else', () async {
