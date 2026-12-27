@@ -7,8 +7,7 @@ import 'package:is_content_id/is_content_id.dart';
 import 'package:is_driver_version_check/is_driver_version_check.dart';
 import 'package:is_append_only_record/is_append_only_record.dart';
 import 'package:is_logbook_service/is_logbook_service.dart';
-import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
-    hide EntryHash, LogbookEntry;
+import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
 import 'package:test/test.dart';
 

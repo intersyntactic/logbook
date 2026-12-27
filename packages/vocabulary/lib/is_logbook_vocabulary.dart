@@ -1,7 +1,7 @@
-/// The format an is_logbook keeps and speaks, without the code that writes
-/// it: [LogbookEntry] and [EntryHash], the record the `entries` file is made
-/// of, [Kind], the first line of every entry's bytes, the bodies the
-/// logbook reads ([DecisionBody], [DriverHeadedBody], [TakeBody]),
+/// What programs say to each other through an is_logbook, without the code
+/// that writes it: [Kind], the first line of every entry's bytes, the bodies
+/// the logbook reads ([DecisionBody], [DriverHeadedBody], [TakeBody]) and
+/// the one it writes for others to read ([KindsEachUserMaySend]),
 /// [WriteAnswer], the line the write socket answers a request with, and
 /// [UserId], a uid that is not one the kernel uses for an unknown user.
 ///
@@ -12,7 +12,6 @@ library;
 
 export 'src/attached_body.dart';
 export 'src/dispatch.dart';
-export 'src/entry.dart';
 export 'src/kind.dart';
 export 'src/kinds_each_user_may_send.dart';
 export 'src/take_body.dart';

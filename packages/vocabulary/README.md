@@ -7,15 +7,13 @@ new name, and moving to it is a change of name only (see the changelog).
 
 What it holds:
 
-- `LogbookEntry`: one 96-byte record of the `entries` file, three sha256
-  names: the entry before it (`EntryHash`), the code that wrote it
-  (`FileSetId`) and the bytes (`ObjectId`).
-- `EntryHash`: the sha256 of an entry. `EntryHash.origin` is what the first
-  entry names as the one before it: `printf 'is_logbook/1' | shasum -a 256`.
 - `Kind`: the first line of an entry's bytes. `Kind.parse` returns a
-  `SenderWritableKind`, a kind a sender may write, and refuses the four
-  only the service writes: `started`, `users-assigned-uids`,
-  `read-accepted` and `read-refused`. `Kind.read` takes those too.
+  `SenderWritableKind`, a kind a sender may write, and refuses the five
+  only the service writes: `started`, `kinds-each-user-may-send`,
+  `users-assigned-uids`, `read-accepted` and `read-refused`. `Kind.read`
+  takes those too.
+- `KindsEachUserMaySend`: the body of the `kinds-each-user-may-send` the
+  service writes after each `started`: who may send what, by uid.
 - `TakeBody`: a `take` entry's body, `user <uid>` and `nonce <hex>`, where
   the nonce is a `TakeNonce`: sixteen random bytes a driver's process
   mints once at start.

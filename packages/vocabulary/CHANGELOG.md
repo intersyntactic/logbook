@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
-Breaking: `kinds-each-user-may-send` is now a kind only the service writes,
+Breaking.
+
+- **`LogbookEntry` and its `EntryHash` are gone.** The record's own package,
+  is_append_only_record, has them as `RecordEntry` and `EntryHash`. A
+  program that goes through the service needs neither.
+
+`kinds-each-user-may-send` is now a kind only the service writes,
 so `Kind.parse` refuses it and a sender table naming it no longer parses.
 
 - **`Kind.kindsEachUserMaySend`**, the kind `kinds-each-user-may-send`,
