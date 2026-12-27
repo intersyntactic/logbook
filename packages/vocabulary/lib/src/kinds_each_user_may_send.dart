@@ -73,7 +73,7 @@ final class KindsEachUserMaySend {
       kinds[user] = sent;
       remaining = after;
     }
-    final read = KindsEachUserMaySend._(started, kinds);
+    final read = KindsEachUserMaySend.of(started, kinds);
     // Only the one written form: anything else (an order, a repeat, a
     // second space) encodes to other bytes.
     return _sameBytes(read.encode(), body) ? read : null;

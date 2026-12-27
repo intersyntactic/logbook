@@ -129,7 +129,11 @@ too.
   bytes itself at the next start, as long as the sender table hasn't
   changed. Until then every `once:` kind with no entry yet waits on it (see
   One of a kind), so after changing the table, put the old one back for
-  one start to heal it. Its `kinds-each-user-may-send` heals the same way.
+  one start to heal it. Its `kinds-each-user-may-send` heals the same way,
+  and also only while every user in the table still has the uid it had
+  then: its bytes hold the uids, and the service finds them again to
+  rebuild it. After a user's uid changes, give that user the old uid back
+  for one start, as for a `users-assigned-uids`.
 - A `mission-ended` or `trajectory-closed` after a hole still closes what it
   names.
 - A hole may be a `trajectory-closed` or `mission-ended` whose bytes are

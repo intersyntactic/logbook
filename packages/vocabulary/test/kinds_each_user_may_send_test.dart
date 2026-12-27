@@ -87,4 +87,10 @@ void main() {
     expect(t.sendable, {decision});
     expect(() => t.kindsOf(fd).add(post), throwsUnsupportedError);
   });
+
+  test('one read back cannot be changed through what it hands out', () {
+    final read = KindsEachUserMaySend.parse(table.encode())!;
+    expect(() => read.kindsOf(fd).add(Kind.take), throwsUnsupportedError);
+    expect(read.sendersOf(Kind.take), isEmpty);
+  });
 }
