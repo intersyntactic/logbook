@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- On is_logbook_vocabulary ^0.12.0.
+- On is_logbook_vocabulary ^0.12.0, is_unix_socket_user_check ^0.6.0 and
+  is_driver_version_check ^0.11.0.
 - **A table line `attaches-as: <kind> <user>…`** lets those users, not the
   trajectory's loop user, write the kind as an attaching root. Under an
   `Allow` only the user whose take took it may, from its live driver
