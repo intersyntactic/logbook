@@ -2237,16 +2237,17 @@ final class LogbookService {
   }
 
   /// Why [user] may not send the live text of [call]; null when it may (see
-  /// [_refuseUnlessTaker]).
+  /// [_refuseUnlessTaker]). Anything but a call allowed to [user]'s own driver
+  /// is `unknown`, held or not, so nothing is told of any other entry.
   WriteRefusal? _refuseLiveText(
     UserId user,
     ObjectId call,
     _SenderProcess process,
   ) {
-    if (!_entries.containsKey(call)) return RefusedUnknown(call);
-    if (_holes.contains(call)) return RefusedHole(call);
+    final driver = _senders.driverOf(user)?.driver;
+    if (driver == null) return const RefusedWithoutDetail(.notAUserOfTheDriver);
     final chain = _callAt(call);
-    if (chain == null) return const RefusedWithoutDetail(.notOwner);
+    if (chain == null || chain.driver != driver) return RefusedUnknown(call);
     return switch (chain.trajectoryOwner) {
       _OwnedByTrajectory(:final trajectory) => _refuseUnlessTaker(
         user,
@@ -2279,7 +2280,13 @@ final class LogbookService {
         when !_open(trajectory)) {
       return true;
     }
-    if (!(chain.taken?.open ?? false)) return true;
+    // Only a taken permission is listened on, so a take that is not here is
+    // in lost bytes.
+    if (chain.taken case final taken?) {
+      if (!taken.open) return true;
+    } else {
+      return false;
+    }
     final call = chain.proposal;
     return switch (_callAt(call)) {
       _DecisionChain(:final taken?) => !taken.open,
@@ -2600,6 +2607,12 @@ final class _ReaderView implements LogAsReaderSeesIt {
         return MayNotListen(Unknown(permission));
     }
     final taken = chain.taken;
+    if (taken == null || taken.user == _reader) {
+      // The take, or the outcome after it, may be in the lost bytes.
+      if (_service._holeOn(permission) case final hole?) {
+        return MayNotListen(MayBeLost(hole));
+      }
+    }
     if (taken == null || taken.user != _reader || !taken.open) {
       return MayNotListen(NotTaken(permission));
     }

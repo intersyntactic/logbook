@@ -516,8 +516,10 @@ final class LogbookReader {
 
   /// The live text under [permission], a live permission this user took:
   /// [ListeningForLiveText], then a [LiveTextArrived] for each text, then
-  /// [LiveTextEnded], and the stream is done. A slow listener misses texts
-  /// that newer ones replaced. Cancelling it closes the socket, and texts sent
+  /// [LiveTextEnded], and the stream is done. While the subscription is paused,
+  /// as `await for` pauses it for the length of its body, a newer text
+  /// replaces the one waiting, so a slow listener misses texts and is never
+  /// behind. Cancelling it closes the socket, and texts sent
   /// after that are dropped.
   ///
   /// Errors with a [ReadFailure] and ends: [ReadRefused] when this user may
@@ -525,7 +527,7 @@ final class LogbookReader {
   /// text ended, when listening again goes on from the next text.
   Stream<LiveTextHeard> listenForLiveText(ObjectId permission) {
     var ended = false;
-    return _follow(
+    final heard = _follow<LiveTextHeard>(
       () => 'listen ${permission.hex}',
       (line, frames) async {
         if (ended) throw ReadBroken('a frame after ended: $line');
@@ -551,6 +553,50 @@ final class LogbookReader {
         if (!ended) throw const ReadUnreachable('closed before the text ended');
       },
     );
+    return _newestWhilePaused(heard);
+  }
+
+  /// [heard], with only the newest text kept while its listener is paused.
+  /// Everything else comes through, in order.
+  static Stream<LiveTextHeard> _newestWhilePaused(Stream<LiveTextHeard> heard) {
+    final waiting = <LiveTextHeard>[];
+    late final StreamSubscription<LiveTextHeard> following;
+    // Synchronous, so a listener that pauses on one text has paused before
+    // the next is looked at.
+    final out = StreamController<LiveTextHeard>(sync: true);
+    var over = false;
+    (Object, StackTrace)? failure;
+
+    void deliver() {
+      while (waiting.isNotEmpty && !out.isPaused) {
+        out.add(waiting.removeAt(0));
+      }
+      if (waiting.isNotEmpty || !over || out.isClosed) return;
+      if (failure case (final error, final trace)) out.addError(error, trace);
+      unawaited(out.close());
+    }
+
+    out
+      ..onListen = () {
+        following = heard.listen(
+          (item) {
+            if (item is LiveTextArrived &&
+                waiting.lastOrNull is LiveTextArrived) {
+              waiting.removeLast();
+            }
+            waiting.add(item);
+            deliver();
+          },
+          onError: (Object error, StackTrace trace) => failure = (error, trace),
+          onDone: () {
+            over = true;
+            deliver();
+          },
+        );
+      }
+      ..onResume = deliver
+      ..onCancel = () => following.cancel();
+    return out.stream;
   }
 
   /// [word] as the length of a live text; null when it is none.

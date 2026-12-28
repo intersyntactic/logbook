@@ -394,23 +394,24 @@ final class NotTaken extends ReadRefusal {
   int get hashCode => (NotTaken).hashCode;
 }
 
-/// A live permission another connection is listening on.
-final class AlreadyListening extends ReadRefusal {
-  const AlreadyListening(this.permission);
+/// A live permission whose take, or the outcome after it, may be in the lost
+/// bytes of [hole].
+final class MayBeLost extends ReadRefusal {
+  const MayBeLost(this.hole);
 
-  final ObjectId permission;
-
-  @override
-  String get why => 'already-listening ${permission.hex}';
+  final ObjectId hole;
 
   @override
-  String get name => 'already-listening';
+  String get why => 'hole ${hole.hex}';
 
   @override
-  bool operator ==(Object other) => other is AlreadyListening;
+  String get name => 'hole';
 
   @override
-  int get hashCode => (AlreadyListening).hashCode;
+  bool operator ==(Object other) => other is MayBeLost;
+
+  @override
+  int get hashCode => (MayBeLost).hashCode;
 }
 
 /// A read the service records: an accepted subscription, or a refusal.
@@ -688,9 +689,9 @@ final class ReadSocket {
           case MayNotListen(:final refusal):
             refuse(user, refusal);
           case MayListen(:final ended):
-            if (_listeners.containsKey(permission)) {
-              return refuse(user, AlreadyListening(permission));
-            }
+            // This is the user's live process, so an earlier connection is
+            // one it has left, whether or not its close has been read yet.
+            if (_listeners[permission] case final left?) _drop(left.socket);
             // No record: the take this listener holds is one.
             final listener = _Listener(socket, permission, ended);
             _listeners[permission] = listener;

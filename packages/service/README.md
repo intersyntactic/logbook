@@ -453,7 +453,9 @@ line after `valid-until`. A call has one at most (a second is `decided-again
   trajectory is over. The listener must be the user whose take holds the
   permission, from its live driver process: `refused unknown <permission>`
   when it is not its driver's to know of, `not-taken` when it holds no open
-  take of it, `already-listening` when another connection is listening.
+  take of it, `hole <id>` when the take or its outcome may be in
+  lost bytes. Listening again
+  ends the connection it listened on before.
 
 The service keeps one text for a slow listener, and a newer one replaces
 it. It keeps none for an absent one.
