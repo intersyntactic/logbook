@@ -2915,13 +2915,7 @@ void main() {
     });
 
     test('refuses an attaching kind no entry of which could attach', () {
-      for (final kind in [
-        'event-admitted-to-mission',
-        'driver-process-serving',
-        'driver-process-stopped',
-        'outcome-of-proposed-action',
-        'mission-ended',
-      ]) {
+      for (final kind in ['event-admitted-to-mission', 'mission-ended']) {
         for (final line in ['attaching: $kind', 'attaches-as: $kind 1']) {
           expect(
             () => SenderTable.parse(bytesOf('1 $kind\n$line\n')),

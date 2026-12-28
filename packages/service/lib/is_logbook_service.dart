@@ -270,14 +270,10 @@ final class SenderTable {
     null => kind == Kind.outcomeOfProposedAction || kind.writtenOnlyByService,
   };
 
-  /// Whether no entry of [kind] could ever attach: the service places it, or
-  /// reads its body, which so cannot start with a parent's id.
+  /// Whether no table may list [kind] as attaching: it decides who owns a
+  /// chain, or its body is JSON, which cannot start with a parent's id.
   static bool _cannotAttach(Kind kind) =>
-      _placedByService(kind) ||
-      OwnershipKind.of(kind) != null ||
-      kind == Kind.eventAdmittedToMission ||
-      kind == Kind.driverProcessServing ||
-      kind == Kind.driverProcessStopped;
+      OwnershipKind.of(kind) != null || kind == Kind.eventAdmittedToMission;
 
   /// [word] as a kind a sender may write. Throws a [FormatException] naming
   /// [line] when it is a kind only the service writes, or no kind.
@@ -337,7 +333,7 @@ final class SenderTable {
       }
       if (words.first == _attachesAsLabel) {
         final kind = _writable(words[1], n + 1);
-        if (_cannotAttach(kind)) {
+        if (_placedByService(kind) || _cannotAttach(kind)) {
           throw FormatException('line ${n + 1}: $kind cannot attach');
         }
         if (words.length < 3) {

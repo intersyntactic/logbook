@@ -15,12 +15,8 @@
   names. The driver's `driver-reads:` line must name each kind. The logbook
   now reads that kind's `event`, `startsTrajectory` and `trajectory`, and
   refuses one that says them badly: `event-admitted-to-mission-body`.
-- **A table is refused when an attaching kind could never attach.** An
-  `attaching:` or `attaches-as:` line may no longer name
-  `event-admitted-to-mission`, `driver-process-serving` or
-  `driver-process-stopped`, whose bodies the service reads, nor may
-  `attaching:` name `outcome-of-proposed-action`. Such a table started, and
-  every entry of the kind was then refused.
+- A table that names `event-admitted-to-mission` on an `attaching:` or
+  `attaches-as:` line is refused, since its body cannot name a parent.
 - **Every start adds a `kinds-each-user-may-send` entry** straight after its
   `started`, recording the kinds each user may send under that table by the
   uids the service found, so the flight director can check who may send its
