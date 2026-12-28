@@ -207,6 +207,10 @@ enum RefusalWithoutDetail {
   /// A `trajectory-closed` whose body names no trajectory.
   trajectoryClosedBody('trajectory-closed-body'),
 
+  /// An `event-admitted-to-mission` whose body is not an
+  /// `AdmissionTrajectory`.
+  eventAdmittedToMissionBody('event-admitted-to-mission-body'),
+
   /// A `users-assigned-to-trajectory` that names a previous entry; it only
   /// ever roots a chain.
   usersAssignedNotRoot('users-assigned-not-root'),
@@ -299,6 +303,7 @@ enum RefusalWithoutDetail {
     noHeader ||
     missionEndedBody ||
     trajectoryClosedBody ||
+    eventAdmittedToMissionBody ||
     usersAssignedNotRoot ||
     noParent ||
     parentUnowned ||

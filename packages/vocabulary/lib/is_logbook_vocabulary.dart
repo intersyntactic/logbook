@@ -1,6 +1,7 @@
 /// What programs say to each other through an is_logbook, without the code
 /// that writes it: [Kind], the first line of every entry's bytes, the bodies
-/// the logbook reads ([DecisionBody], [DriverHeadedBody], [TakeBody]) and
+/// the logbook reads ([AdmissionTrajectory], [DecisionBody],
+/// [DriverHeadedBody], [TakeBody]) and
 /// the one it writes for others to read ([KindsEachUserMaySend]),
 /// [WriteAnswer], the line the write socket answers a request with, and
 /// [UserId], a uid that is not one the kernel uses for an unknown user.
@@ -10,6 +11,7 @@
 /// the logbook's directory itself.
 library;
 
+export 'src/admission_trajectory.dart';
 export 'src/attached_body.dart';
 export 'src/dispatch.dart';
 export 'src/kind.dart';

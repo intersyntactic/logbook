@@ -40,6 +40,12 @@ final class Kind {
   /// The kind that closes every chain of one trajectory.
   static final trajectoryClosed = SenderWritableKind._('trajectory-closed');
 
+  /// The docking station admitting an entry to a mission, and to a
+  /// trajectory of it or none; its body holds an `AdmissionTrajectory`.
+  static final eventAdmittedToMission = SenderWritableKind._(
+    'event-admitted-to-mission',
+  );
+
   /// The flight director's decision on one proposed action, attached to the
   /// proposal; its body is a `DecisionBody`.
   static final flightDirectorDecisionOnAction = SenderWritableKind._(
@@ -86,6 +92,7 @@ final class Kind {
       usersAssignedToTrajectory,
       missionEnded,
       trajectoryClosed,
+      eventAdmittedToMission,
       flightDirectorDecisionOnAction,
       take,
       outcomeOfProposedAction,

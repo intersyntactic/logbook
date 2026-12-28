@@ -17,6 +17,13 @@ so `Kind.parse` refuses it and a sender table naming it no longer parses.
   kinds each user may send under that table, by uid. `sendersOf(kind)`,
   `sendable` and `kindsOf(user)` ask it; `parse` reads back only the one
   form `encode` writes.
+- **`AdmissionTrajectory`**, what the logbook reads in the body of a
+  `Kind.eventAdmittedToMission` (`event-admitted-to-mission`): the entry it
+  admits and the trajectory it admits it to. The docking station writes the
+  fields with `toFields`; `parse` and `fromJson` read them.
+- **`event-admitted-to-mission-body`**, the refusal of one whose body is not
+  that.
+- Depends on checked_json, which reads that body.
 
 ## 0.11.0
 
