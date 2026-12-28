@@ -700,20 +700,14 @@ final class LogbookService {
     Directory dir, {
     void Function(FileSystemEntity entity) syncToDisk = syncToDisk,
   }) {
-    final record = AppendOnlyRecord.open(
+    return AppendOnlyRecord.open(
       dir,
       writersFolders: codeFolders,
       define: builtDefine,
       built: _built,
       syncToDisk: syncToDisk,
     );
-    if (record != null) _openedByService[record] = true;
-    return record;
   }
-
-  /// The records [openRecord] opened: the only ones [start] writes, so
-  /// every entry the service adds names the service's code.
-  static final _openedByService = Expando<bool>();
 
   /// The service's code hash from the source on disk now, as
   /// `dart run is_logbook_service:code_hash` prints it.
@@ -825,8 +819,10 @@ final class LogbookService {
   /// The read socket's server, when there is one.
   ReadSocket? _reads;
 
-  /// Starts writing [record] for the senders in [senders], listening on
-  /// [socket], and for readers on [readSocket] when it is given. Reads the
+  /// Opens the record in [dir] with [openRecord], so every entry the service
+  /// adds names its code, and writes it for the senders in [senders],
+  /// listening on [socket], and for readers on [readSocket] when it is
+  /// given. Reads the
   /// chains back from the logbook, then adds the `started` entry. Throws a
   /// [StateError] when another service is listening on either socket; a
   /// socket file nothing listens on is replaced. [uidOf] finds the users a
@@ -842,10 +838,10 @@ final class LogbookService {
   /// unit and version, from the running kernel by default. [now] is the
   /// clock `valid-until` is judged by, the system's by default.
   ///
-  /// Throws an [ArgumentError] when [record] was not opened by
-  /// [openRecord]: every entry the service adds must name its code.
+  /// Throws what [openRecord] throws, and a [StateError] when it cannot name
+  /// the service's code. A start that throws leaves the record closed.
   static Future<LogbookService> start(
-    AppendOnlyRecord record,
+    Directory dir,
     SenderTable senders,
     File socket, {
     File? readSocket,
@@ -855,29 +851,32 @@ final class LogbookService {
     DriverProcessReader readDriverProcess = driverProcessFromKernel,
     DateTime Function() now = DateTime.now,
   }) async {
-    if (_openedByService[record] != true) {
-      throw ArgumentError.value(
-        record,
-        'record',
-        'not opened by LogbookService.openRecord, so its entries would not '
-            "name the service's code",
-      );
-    }
     final reader = socketUserReader ?? SocketUserReader();
+    final record = openRecord(dir);
+    if (record == null) {
+      throw StateError('the logbook cannot name its own code; see the README');
+    }
+    final ServerSocket server;
+    try {
+      server = await _bind(socket);
+    } on Object {
+      record.close();
+      rethrow;
+    }
     final service = LogbookService._(
       record,
       senders,
       socket,
-      await _bind(socket),
+      server,
       uidOf,
       reader,
       readDriverProcess,
       now,
     );
     // Everything after the first bind fails into one place, which closes
-    // what this start bound and only that: a read socket another service
-    // listens on is never bound here, so it is left alone. Nothing listens
-    // yet, so unbinding answers no one.
+    // the record and what this start bound, and only that: a read socket
+    // another service listens on is never bound here, so it is left alone.
+    // Nothing listens yet, so unbinding answers no one.
     ServerSocket? readServer;
     try {
       if (readSocket != null) {
@@ -908,6 +907,7 @@ final class LogbookService {
       await readServer?.close();
       _removeLeftSocket(socket);
       if (readServer != null) _removeLeftSocket(readSocket!);
+      record.close();
       rethrow;
     }
     // Readers are answered only once this run's `started` exists, which
