@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.17.0
+
+- **Breaking: on is_logbook_vocabulary ^0.12.0**, which no longer has
+  `LogbookEntry` and `EntryHash`, and where `kinds-each-user-may-send` is a
+  kind only the service writes.
+
 ## 0.16.1
 
 - The client checks an entry's 96 bytes itself (their length,

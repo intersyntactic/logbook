@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- On is_logbook_vocabulary ^0.12.0, is_unix_socket_user_check ^0.6.0 and
+  is_driver_version_check ^0.11.0.
 - **Every start adds a `kinds-each-user-may-send` entry** straight after its
   `started`, recording the kinds each user may send under that table by the
   uids the service found, so the flight director can check who may send its
@@ -19,9 +21,7 @@ intact.
 
 - `Logbook` and `LogbookCheck` (`NoLogbook`) are `AppendOnlyRecord` and
   `RecordCheck` (`NoRecord`), in is_append_only_record, which has its own
-  `RecordEntry` and `EntryHash`. is_logbook_vocabulary still holds
-  `LogbookEntry` and its `EntryHash` until its next release; the service
-  hides them and uses the record's. Import `package:is_logbook_service/is_logbook_service.dart`
+  `RecordEntry` and `EntryHash`. Import `package:is_logbook_service/is_logbook_service.dart`
   for the service (it was `service.dart`) and `run_service.dart` as before.
 - **`LogbookService.start` takes the record's folder** and opens the record
   itself: replace `start(Logbook.open(dir)!, …)` with `start(dir, …)`. It
