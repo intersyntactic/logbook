@@ -9,6 +9,12 @@
   `Allow` only the user whose take took it may, from its live driver
   process, until something follows the take; a driver's user may attach
   nowhere else. (https://github.com/intersyntactic/logbook/issues/74)
+- **A driver may read what was admitted to its trajectory.** An `Allow`'s
+  `reads` lines may list an `event-admitted-to-mission` to the `Allow`'s
+  trajectory and the one entry its `event` names, and nothing that entry
+  names. The driver's `driver-reads:` line must name each kind. The logbook
+  now reads that kind's `event`, `startsTrajectory` and `trajectory`, and
+  refuses one that says them badly: `event-admitted-to-mission-body`.
 - **Every start adds a `kinds-each-user-may-send` entry** straight after its
   `started`, recording the kinds each user may send under that table by the
   uids the service found, so the flight director can check who may send its

@@ -3848,6 +3848,253 @@ void main() {
         );
       });
 
+      group('what is admitted to a trajectory', () {
+        const station = 5008, relay = 5009, otherLoop = 5010;
+        const admitting =
+            '$station event-admitted-to-mission\n'
+            '$relay teams-event\n'
+            '$otherLoop proposed model-request\n'
+            'extends: event-admitted-to-mission - event-admitted-to-mission\n';
+        final withAdmissions =
+            table.replaceFirst(
+              'driver-reads: web model-request\n',
+              'driver-reads: web model-request event-admitted-to-mission '
+                  'teams-event\n',
+            ) +
+            admitting;
+
+        /// Another trajectory of the mission, whose loop user is [otherLoop],
+        /// and a proposal on it.
+        Future<String> proposalOn(String id) async {
+          final assigned = ok(
+            await sendAs(
+              loop,
+              'users-assigned-to-trajectory\n-\n'
+              '{"trajectory":"$id","mission":"$mission",'
+              '"loopUser":"$otherLoop","suit":"5020"}',
+            ),
+          );
+          return ok(
+            await sendAs(otherLoop, 'proposed\n$assigned\ncall a model'),
+          );
+        }
+
+        String admission(String event, {String? to, String previous = '-'}) =>
+            'event-admitted-to-mission\n$previous\n'
+            '${jsonEncode({'by': 'rules', 'event': event, 'trajectory': ?to})}';
+
+        String starting(String event) =>
+            'event-admitted-to-mission\n-\n'
+            '${jsonEncode({'event': event, 'startsTrajectory': true})}';
+
+        void lose(String entry) => File(
+          '${dir.path}/objects/${entry.substring(0, 2)}/${entry.substring(2)}',
+        ).deleteSync();
+
+        late String said;
+
+        setUp(() async {
+          await startWith(withAdmissions);
+          said = ok(await sendAs(relay, 'teams-event\n-\nhello'));
+        });
+
+        test('is read by the driver of an Allow that lists it, until the '
+            'trajectory closes, and after a restart', () async {
+          final first = ok(await sendAs(station, admission(said)));
+          final admitted = ok(
+            await sendAs(
+              station,
+              admission(said, to: trajectory, previous: first),
+            ),
+          );
+          expect(await getsAs(web, said), isFalse);
+          ok(
+            await sendAs(
+              flightDirector,
+              allow(proposal, 'web', reads: [admitted, said]),
+            ),
+          );
+          for (var start = 0; start < 2; start++) {
+            expect(await getsAs(web, admitted), isTrue);
+            expect(await getsAs(web, said), isTrue);
+            expect(await getsAs(files, said), isFalse);
+            await startWith(withAdmissions);
+          }
+          ok(
+            await sendAs(
+              flightDirector,
+              'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
+            ),
+          );
+          expect(await getsAs(web, admitted), isFalse);
+          expect(await getsAs(web, said), isFalse);
+        });
+
+        test('includes the admission that started it, whose id is the '
+            "trajectory's", () async {
+          final started = ok(await sendAs(station, starting(said)));
+          final on = await proposalOn(started);
+          expect(
+            await sendAs(flightDirector, allow(proposal, 'web', reads: [said])),
+            'refused reads-not-on-trajectory $said',
+          );
+          ok(
+            await sendAs(
+              flightDirector,
+              allow(on, 'web', reads: [started, said]),
+            ),
+          );
+          expect(await getsAs(web, started), isTrue);
+          expect(await getsAs(web, said), isTrue);
+        });
+
+        test('goes one hop: what the admitted entry names is never '
+            'granted', () async {
+          // The entry admitted to the trajectory is itself an admission, the
+          // one kind of entry whose `event` the logbook would follow.
+          final inner = ok(await sendAs(station, admission(said)));
+          ok(
+            await sendAs(
+              station,
+              admission(inner, to: trajectory, previous: inner),
+            ),
+          );
+          expect(
+            await sendAs(flightDirector, allow(proposal, 'web', reads: [said])),
+            'refused reads-not-on-trajectory $said',
+          );
+          ok(
+            await sendAs(
+              flightDirector,
+              allow(proposal, 'web', reads: [inner]),
+            ),
+          );
+          expect(await getsAs(web, inner), isTrue);
+          expect(await getsAs(web, said), isFalse);
+        });
+
+        test('is nothing an admission to another trajectory, or to none, '
+            'names', () async {
+          final toNone = ok(await sendAs(station, admission(said)));
+          final elsewhere = ok(
+            await sendAs(
+              station,
+              admission(said, to: 'e' * 64, previous: toNone),
+            ),
+          );
+          for (final read in [toNone, elsewhere, said]) {
+            expect(
+              await sendAs(
+                flightDirector,
+                allow(proposal, 'web', reads: [read]),
+              ),
+              'refused reads-not-on-trajectory $read',
+            );
+          }
+        });
+
+        test("is never an entry on another trajectory's chain, a decision's "
+            "or the service's", () async {
+          final theirs = await proposalOn('e' * 64);
+          final toFiles = ok(
+            await sendAs(flightDirector, allow(request, 'files')),
+          );
+          final started = ObjectId.of(bytesOf(object(1))).hex;
+          var previous = '-';
+          for (final read in [theirs, toFiles, started]) {
+            previous = ok(
+              await sendAs(
+                station,
+                admission(read, to: trajectory, previous: previous),
+              ),
+            );
+            expect(
+              await sendAs(
+                flightDirector,
+                allow(proposal, 'web', reads: [read]),
+              ),
+              'refused reads-not-on-trajectory $read',
+            );
+          }
+        });
+
+        test('is read on the trajectory whose Allow lists it, not on another '
+            'it is admitted to', () async {
+          final first = ok(
+            await sendAs(station, admission(said, to: trajectory)),
+          );
+          final other = 'e' * 64;
+          ok(
+            await sendAs(station, admission(said, to: other, previous: first)),
+          );
+          final on = await proposalOn(other);
+          ok(
+            await sendAs(flightDirector, allow(proposal, 'web', reads: [said])),
+          );
+          expect(await getsAs(web, said), isTrue);
+          ok(
+            await sendAs(
+              flightDirector,
+              'trajectory-closed\n-\n{"trajectory":"$trajectory"}',
+            ),
+          );
+          // The other trajectory is open, but no Allow on it lists the entry.
+          expect(await getsAs(web, said), isFalse);
+          ok(await sendAs(flightDirector, allow(on, 'web', reads: [said])));
+          expect(await getsAs(web, said), isTrue);
+        });
+
+        test('needs its kind on the driver-reads: line', () async {
+          await startWith(table + admitting);
+          final admitted = ok(
+            await sendAs(station, admission(said, to: trajectory)),
+          );
+          ok(
+            await sendAs(
+              flightDirector,
+              allow(proposal, 'web', reads: [admitted, said]),
+            ),
+          );
+          expect(await getsAs(web, admitted), isFalse);
+          expect(await getsAs(web, said), isFalse);
+        });
+
+        test('waits on a lost admission, which may name it', () async {
+          final admitting = admission(said, to: trajectory);
+          final admitted = ok(await sendAs(station, admitting));
+          final later = ok(
+            await sendAs(loop, 'proposed\n$request\ncall a model again'),
+          );
+          lose(admitted);
+          await startWith(withAdmissions);
+          expect(
+            await sendAs(flightDirector, allow(later, 'web', reads: [said])),
+            'refused hole $admitted',
+          );
+          ok(await sendAs(station, admitting));
+          ok(await sendAs(flightDirector, allow(later, 'web', reads: [said])));
+          expect(await getsAs(web, said), isTrue);
+        });
+
+        test('is refused when the admission says it badly', () async {
+          for (final body in [
+            'not json',
+            '{}',
+            '{"event":"x"}',
+            '{"event":"$said","trajectory":"x"}',
+            '{"event":"$said","startsTrajectory":false}',
+            '{"event":"$said","startsTrajectory":true,'
+                '"trajectory":"$trajectory"}',
+          ]) {
+            expect(
+              await sendAs(station, 'event-admitted-to-mission\n-\n$body'),
+              'refused event-admitted-to-mission-body',
+              reason: body,
+            );
+          }
+        });
+      });
+
       test('a restart reads the grants back', () async {
         final toWeb = ok(
           await sendAs(
