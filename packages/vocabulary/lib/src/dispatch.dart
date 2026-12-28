@@ -32,16 +32,17 @@ final class DriverName {
 
 /// The lines of a decision the logbook reads, after its parent line and up
 /// to the first empty line. An `Allow` names the driver that may take it,
-/// the instant it stops being takeable and the entries the driver may get;
-/// a deny writes no lines, so its empty line follows the parent.
+/// the instant it stops being takeable, whether it is a live permission, and
+/// the entries the driver may get; a deny writes no lines, so its empty line follows the parent.
 sealed class DecisionHead {
   const DecisionHead();
 }
 
-/// An `Allow`'s head: `driver <name>`, `valid-until <milliseconds>`, then a
-/// `reads <id>` line for each entry the driver may get, in order.
+/// An `Allow`'s head: `driver <name>`, `valid-until <milliseconds>`,
+/// `live-text` when it is a live permission, then a `reads <id>` line for each
+/// entry the driver may get, in order.
 final class AllowHead extends DecisionHead {
-  AllowHead._(this.driver, this.validUntil, this.reads);
+  AllowHead._(this.driver, this.validUntil, this.reads, this.liveText);
 
   /// [validUntil] as UTC, to the millisecond, and [reads] in its iteration
   /// order. Throws [ArgumentError] when [validUntil] is before 1970, which
@@ -50,6 +51,7 @@ final class AllowHead extends DecisionHead {
     DriverName driver,
     DateTime validUntil, {
     required Set<ObjectId> reads,
+    bool liveText = false,
   }) {
     if (validUntil.millisecondsSinceEpoch < 0) {
       throw ArgumentError.value(validUntil, 'validUntil', 'is before 1970');
@@ -61,6 +63,7 @@ final class AllowHead extends DecisionHead {
         isUtc: true,
       ),
       List.unmodifiable(reads),
+      liveText,
     );
   }
 
@@ -72,6 +75,11 @@ final class AllowHead extends DecisionHead {
   /// The entries the driver may `get` under this Allow, possibly none, each
   /// once, in the order written.
   final List<ObjectId> reads;
+
+  /// Whether this is a live permission: its proposal is another `Allow`, and
+  /// whoever takes it is passed the live text of the call that `Allow`
+  /// started.
+  final bool liveText;
 }
 
 /// A deny's head, which has no lines.
@@ -99,6 +107,7 @@ final class DecisionBody {
 
   static const _driver = 'driver ';
   static const _validUntil = 'valid-until ';
+  static const _liveText = 'live-text';
   static const _reads = 'reads ';
 
   /// The largest millisecond count a [DateTime] holds.
@@ -121,10 +130,13 @@ final class DecisionBody {
     }
     final head = switch (headLines) {
       [] => DenyHead.deny,
+      [final driverLine, final untilLine, _liveText, ...final readsLines] =>
+        _allow(driverLine, untilLine, readsLines, liveText: true),
       [final driverLine, final untilLine, ...final readsLines] => _allow(
         driverLine,
         untilLine,
         readsLines,
+        liveText: false,
       ),
       _ => null,
     };
@@ -136,8 +148,9 @@ final class DecisionBody {
   static AllowHead? _allow(
     String driverLine,
     String untilLine,
-    List<String> readsLines,
-  ) {
+    List<String> readsLines, {
+    required bool liveText,
+  }) {
     if (!driverLine.startsWith(_driver) || !untilLine.startsWith(_validUntil)) {
       return null;
     }
@@ -154,6 +167,7 @@ final class DecisionBody {
       driver,
       DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true),
       List.unmodifiable(reads),
+      liveText,
     );
   }
 
@@ -161,12 +175,19 @@ final class DecisionBody {
     proposal,
     Uint8List.fromList([
       ...ascii.encode(switch (head) {
-        AllowHead(:final driver, :final validUntil, :final reads) => [
-          '$_driver$driver\n',
-          '$_validUntil${validUntil.millisecondsSinceEpoch}\n',
-          for (final id in reads) '$_reads${id.hex}\n',
-          '\n',
-        ].join(),
+        AllowHead(
+          :final driver,
+          :final validUntil,
+          :final reads,
+          :final liveText,
+        ) =>
+          [
+            '$_driver$driver\n',
+            '$_validUntil${validUntil.millisecondsSinceEpoch}\n',
+            if (liveText) '$_liveText\n',
+            for (final id in reads) '$_reads${id.hex}\n',
+            '\n',
+          ].join(),
         DenyHead() => '\n',
       }),
       ...rest,

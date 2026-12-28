@@ -15,6 +15,11 @@
   names. The driver's `driver-reads:` line must name each kind. The logbook
   now reads that kind's `event`, `startsTrajectory` and `trajectory`, and
   refuses one that says them badly: `event-admitted-to-mission-body`.
+- **Live text: a model call's text so far, passed on and never recorded.** The
+  driver that took the call sends `live <call> <length>` and the text on the
+  write socket; the driver that took the call's live permission, an `Allow`
+  with a `live-text` line whose proposal is the call's `Allow`, hears it with
+  `listen <permission>` on the read socket. No sender table line changes.
 - A table that names `event-admitted-to-mission` on an `attaching:` or
   `attaches-as:` line is refused, since its body cannot name a parent.
 - **Every start adds a `kinds-each-user-may-send` entry** straight after its

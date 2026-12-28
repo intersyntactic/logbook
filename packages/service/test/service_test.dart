@@ -6,6 +6,18 @@ import 'dart:typed_data';
 import 'package:is_content_id/is_content_id.dart';
 import 'package:is_driver_version_check/is_driver_version_check.dart';
 import 'package:is_append_only_record/is_append_only_record.dart';
+import 'package:is_logbook_client/is_logbook_client.dart'
+    show
+        LiveTextAnswered,
+        LiveTextArrived,
+        LiveTextEnded,
+        LiveTextHeard,
+        LiveTextUnanswered,
+        ListeningForLiveText,
+        LogbookReader,
+        LogbookWriter,
+        ReadRefused,
+        ReadUnreachable;
 import 'package:is_logbook_service/is_logbook_service.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
@@ -86,6 +98,70 @@ final class Reader {
       }
     }
   }
+}
+
+/// A connection listening for live text: each line it is sent, a text as
+/// `text ` and its bytes.
+final class LiveListener {
+  LiveListener._(this._socket) {
+    _reading = _socket.listen(
+      (chunk) {
+        _held.addAll(chunk);
+        _arrived();
+      },
+      onDone: () {
+        _done = true;
+        _arrived();
+      },
+    );
+  }
+
+  final Socket _socket;
+  late final StreamSubscription<Uint8List> _reading;
+  final _held = <int>[];
+  var _done = false;
+  var _more = Completer<void>();
+
+  static Future<LiveListener> open(File socket, String permission) async {
+    final s = await Socket.connect(
+      InternetAddress(socket.path, type: InternetAddressType.unix),
+      0,
+    );
+    s.add(bytesOf('listen $permission\n'));
+    return LiveListener._(s);
+  }
+
+  void _arrived() {
+    _more.complete();
+    _more = Completer();
+  }
+
+  void pause() => _reading.pause();
+  void resume() => _reading.resume();
+
+  /// The next frame; null when the service has closed.
+  Future<String?> next() async {
+    while (true) {
+      final nl = _held.indexOf(0x0a);
+      if (nl >= 0) {
+        final line = utf8.decode(_held.sublist(0, nl));
+        if (!line.startsWith('text ')) {
+          _held.removeRange(0, nl + 1);
+          return line;
+        }
+        final end = nl + 1 + int.parse(line.substring('text '.length));
+        if (_held.length >= end) {
+          final text = utf8.decode(_held.sublist(nl + 1, end));
+          _held.removeRange(0, end);
+          return 'text $text';
+        }
+      }
+      if (_done) return null;
+      await _more.future.timeout(const Duration(seconds: 5));
+    }
+  }
+
+  Future<void> close() async => _socket.destroy();
 }
 
 void main() {
@@ -3569,6 +3645,570 @@ void main() {
       );
       proposal = ok(await sendAs(loop, 'proposed\n$assigned\ncall a model'));
       request = ok(await sendAs(loop, 'model-request\n$proposal\nhello'));
+    });
+
+    group('live text', () {
+      String livePermission(String on, {String driver = 'files'}) =>
+          'flight-director-decision-on-action\n-\n$on\ndriver $driver\n'
+          'valid-until $validUntil\nlive-text\n\nwhere it goes';
+      String take(String on, int as) =>
+          'take\n$on\nuser $as\nnonce ${'d' * 32}\n';
+      String live(String call, String text) =>
+          'live $call ${bytesOf(text).length}\n$text';
+
+      /// The model call's `Allow`, taken by web; the live permission on it,
+      /// taken by files; and the two takes.
+      late String call, permission, callTake, permissionTake;
+
+      Future<LiveListener> listen([int as = files]) async {
+        user = as;
+        return LiveListener.open(readSocket, permission);
+      }
+
+      setUp(() async {
+        for (final driver in ['web', 'files']) {
+          ok(
+            await sendAs(
+              flightDirector,
+              'driver-version-expected\n-\ndriver $driver\n'
+              'version $running-${'c' * 12}\n',
+            ),
+          );
+        }
+        call = ok(await sendAs(flightDirector, allow(proposal, 'web')));
+        permission = ok(await sendAs(flightDirector, livePermission(call)));
+        callTake = ok(await sendAs(web, take(call, web)));
+        pid = 200;
+        permissionTake = ok(await sendAs(files, take(permission, files)));
+        pid = 100;
+      });
+
+      /// A listener on [permission] from the process that took it.
+      Future<LiveListener> listening() async {
+        pid = 200;
+        final listener = await listen();
+        expect(await listener.next(), 'listening');
+        pid = 100;
+        return listener;
+      }
+
+      test(
+        'goes to the listener as it is sent, and is never recorded',
+        () async {
+          final before = count();
+          final listener = await listening();
+          expect(await sendAs(web, live(call, 'Hel')), 'passed');
+          expect(await listener.next(), 'text Hel');
+          expect(await sendAs(web, live(call, 'Hello\nthé')), 'passed');
+          expect(await listener.next(), 'text Hello\nthé');
+          expect(await sendAs(web, live(call, '')), 'passed');
+          expect(await listener.next(), 'text ');
+          expect(count(), before);
+          for (final file in dir.listSync(recursive: true).whereType<File>()) {
+            expect(
+              latin1.decode(file.readAsBytesSync()),
+              isNot(contains('Hello')),
+              reason: file.path,
+            );
+          }
+          await listener.close();
+        },
+      );
+
+      test('is dropped while nobody listens', () async {
+        expect(await sendAs(web, live(call, 'a')), 'nobody-listening');
+        final listener = await listening();
+        expect(await sendAs(web, live(call, 'ab')), 'passed');
+        expect(await listener.next(), 'text ab');
+        await listener.close();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(await sendAs(web, live(call, 'abc')), 'nobody-listening');
+        // The same process may listen again on the same take.
+        final again = await listening();
+        expect(await sendAs(web, live(call, 'abcd')), 'passed');
+        expect(await again.next(), 'text abcd');
+        await again.close();
+      });
+
+      test('has nobody listening for a call with no live permission', () async {
+        final other = ok(await sendAs(flightDirector, allow(request, 'web')));
+        ok(await sendAs(web, take(other, web)));
+        expect(await sendAs(web, live(other, 'a')), 'nobody-listening');
+      });
+
+      test('comes only from the live process of the user that took the '
+          'call', () async {
+        final listener = await listening();
+        // Another driver's user hears the same as for no call at all.
+        expect(await sendAs(files, live(call, 'a')), 'refused unknown $call');
+        // A user of no driver hears the same whether or not the call exists.
+        for (final as in [loop, flightDirector, other]) {
+          for (final id in [call, 'f' * 64]) {
+            expect(
+              await sendAs(as, live(id, 'a')),
+              'refused not-a-user-of-the-driver',
+            );
+          }
+        }
+        pid = 101;
+        expect(
+          await sendAs(web, live(call, 'a')),
+          'refused taking-driver-process-alive',
+        );
+        unitOf[web] = 'other.service';
+        expect(
+          await sendAs(web, live(call, 'a')),
+          'refused not-in-the-driver-unit',
+        );
+        unitOf[web] = 'web-driver.service';
+        ended.add(100);
+        expect(await sendAs(web, live(call, 'from the next')), 'passed');
+        expect(await listener.next(), 'text from the next');
+        await listener.close();
+      });
+
+      test('names the call by its Allow alone', () async {
+        // The live permission is an Allow files took, but not a call.
+        pid = 200;
+        for (final id in [permission, permissionTake, proposal]) {
+          expect(
+            await sendAs(files, live(id, 'a')),
+            'refused unknown $id',
+            reason: id,
+          );
+        }
+        pid = 100;
+        expect(
+          await sendAs(web, live(callTake, 'a')),
+          'refused unknown $callTake',
+        );
+        expect(
+          await sendAs(web, live('f' * 64, 'a')),
+          'refused unknown ${'f' * 64}',
+        );
+      });
+
+      test('waits for the take', () async {
+        final other = ok(await sendAs(flightDirector, allow(request, 'web')));
+        expect(await sendAs(web, live(other, 'a')), 'refused not-owner');
+      });
+
+      test('is refused when it is not whole, not text or too long', () async {
+        final listener = await listening();
+        for (final bad in [
+          'live $call 5\nHell',
+          'live $call 3\nHell',
+          'live $call\nHell',
+          'live ',
+        ]) {
+          expect(
+            await sendAs(web, bad),
+            'refused live-text-request',
+            reason: bad,
+          );
+        }
+        expect(await sendAs(web, live(call, 'a' * 65536)), 'passed');
+        expect(await listener.next(), 'text ${'a' * 65536}');
+        expect(await sendAs(web, live(call, 'a' * 65537)), 'refused too-large');
+        await listener.close();
+      });
+
+      test('ends when the call has its outcome', () async {
+        final listener = await listening();
+        expect(await sendAs(web, live(call, 'all of it')), 'passed');
+        ok(await sendAs(web, 'outcome-of-proposed-action\n$callTake\nran'));
+        expect(await listener.next(), 'text all of it');
+        expect(await listener.next(), 'ended');
+        expect(await listener.next(), isNull);
+        expect(await sendAs(web, live(call, 'more')), 'refused not-owner');
+        // Its driver still owes the permission an outcome, and hears that
+        // the text has ended if it listens again.
+        final late = await listening();
+        expect(await late.next(), 'ended');
+        pid = 200;
+        ok(
+          await sendAs(
+            files,
+            'outcome-of-proposed-action\n$permissionTake\nshown',
+          ),
+        );
+        expect(
+          await readAs(files, 'listen $permission'),
+          'refused not-taken $permission',
+        );
+      });
+
+      test('ends when the permission has its outcome', () async {
+        final listener = await listening();
+        pid = 200;
+        ok(
+          await sendAs(
+            files,
+            'outcome-of-proposed-action\n$permissionTake\nstopped',
+          ),
+        );
+        expect(await listener.next(), 'ended');
+        pid = 100;
+        expect(await sendAs(web, live(call, 'a')), 'nobody-listening');
+      });
+
+      test('ends when the trajectory closes', () async {
+        final listener = await listening();
+        ok(
+          await sendAs(
+            flightDirector,
+            'trajectory-closed\n-\n{"event":"${'e0' * 32}","by":"rules",'
+            '"trajectory":"$trajectory","mission":"$mission","reading":{}}',
+          ),
+        );
+        expect(await listener.next(), 'ended');
+        expect(
+          await sendAs(web, live(call, 'a')),
+          'refused trajectory-closed $trajectory',
+        );
+        expect(await (await listening()).next(), 'ended');
+      });
+
+      test('ends when the call expired untaken', () async {
+        final other = ok(await sendAs(flightDirector, allow(request, 'web')));
+        permission = ok(await sendAs(flightDirector, livePermission(other)));
+        pid = 200;
+        ok(await sendAs(files, take(permission, files)));
+        final listener = await listening();
+        now = DateTime.fromMillisecondsSinceEpoch(validUntil + 1);
+        ok(
+          await sendAs(
+            flightDirector,
+            'outcome-of-proposed-action\n$other\nexpired',
+          ),
+        );
+        expect(await listener.next(), 'ended');
+      });
+
+      test('is heard only by the live process of the user that took the '
+          'permission', () async {
+        expect(
+          await readAs(web, 'listen $permission'),
+          'refused unknown $permission',
+        );
+        expect(
+          await readAs(loop, 'listen $permission'),
+          'refused unknown $permission',
+        );
+        // files took it from 200, which is alive.
+        expect(
+          await readAs(files, 'listen $permission'),
+          'refused not-taken $permission',
+        );
+        unitOf[files] = 'other.service';
+        expect(
+          await readAs(files, 'listen $permission'),
+          'refused unknown $permission',
+        );
+        unitOf[files] = 'file-driver@suit-3.service';
+        ended.add(200);
+        expect(await readAs(files, 'listen $permission'), 'listening');
+      });
+
+      test('is heard on a live permission alone, taken', () async {
+        expect(await readAs(web, 'listen $call'), 'refused unknown $call');
+        final other = ok(await sendAs(flightDirector, allow(request, 'web')));
+        permission = ok(await sendAs(flightDirector, livePermission(other)));
+        pid = 200;
+        expect(
+          await readAs(files, 'listen $permission'),
+          'refused not-taken $permission',
+        );
+        expect(
+          await readAs(files, 'listen ${'f' * 64}'),
+          'refused unknown ${'f' * 64}',
+        );
+        expect(await readAs(files, 'listen x'), 'refused not-a-request');
+      });
+
+      test('goes to the newest connection alone, however lately the last one '
+          'was left', () async {
+        final left = await listening();
+        final listener = await listening();
+        expect(await left.next(), isNull);
+        expect(await sendAs(web, live(call, 'a')), 'passed');
+        expect(await listener.next(), 'text a');
+        await listener.close();
+      });
+
+      test('is neither passed nor heard while the outcome of its permission '
+          'is lost', () async {
+        final other = ok(await sendAs(flightDirector, allow(request, 'web')));
+        permission = ok(await sendAs(flightDirector, livePermission(other)));
+        pid = 200;
+        final taken = ok(await sendAs(files, take(permission, files)));
+        final listener = await listening();
+        pid = 200;
+        final lost = ok(
+          await sendAs(files, 'outcome-of-proposed-action\n$taken\nshown'),
+        );
+        expect(await listener.next(), 'ended');
+        pid = 100;
+        ok(await sendAs(web, take(other, web)));
+        await service.close();
+        File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
+            .deleteSync();
+        await restart();
+        expect(await sendAs(web, live(other, 'a')), 'nobody-listening');
+        pid = 200;
+        expect(await readAs(files, 'listen $permission'), 'refused hole $lost');
+      });
+
+      test('has not ended while the take of its permission is lost', () async {
+        await service.close();
+        File object(String id) => File(
+          '${dir.path}/objects/${id.substring(0, 2)}/${id.substring(2)}',
+        );
+        final lostTake = object(permissionTake).readAsBytesSync();
+        // An entry before the call, which holds nothing of it up.
+        object(request).deleteSync();
+        await restart();
+        final listener = await listening();
+        object(permissionTake).deleteSync();
+        // Healing one entry reads the whole logbook back.
+        ok(await sendAs(loop, 'model-request\n$proposal\nhello'));
+        pid = 200;
+        expect(
+          await readAs(files, 'listen $permission'),
+          'refused hole $permissionTake',
+        );
+        ok(await sendAs(files, utf8.decode(lostTake)));
+        pid = 100;
+        expect(await sendAs(web, live(call, 'a')), 'passed');
+        expect(await listener.next(), 'text a');
+        await listener.close();
+      });
+
+      test('a slow listener holds up no one, and hears the newest', () async {
+        final listener = await listening();
+        listener.pause();
+        for (var n = 0; n < 60; n++) {
+          final text = '$n '.padRight(65536, '.');
+          expect(await sendAs(web, live(call, text)), 'passed');
+        }
+        ok(await sendAs(loop, 'proposed\n$request\nstill written'));
+        ok(await sendAs(web, 'outcome-of-proposed-action\n$callTake\nran'));
+        listener.resume();
+        final heard = <int>[];
+        while (true) {
+          final next = await listener.next();
+          if (next == 'ended') break;
+          heard.add(int.parse(next!.split(' ')[1]));
+        }
+        expect(heard.last, 59);
+        expect(heard.length, lessThan(60));
+        expect(heard, [...heard]..sort());
+      });
+
+      test(
+        'goes on after a restart of the service, from a new listener',
+        () async {
+          final listener = await listening();
+          await restart();
+          expect(await listener.next(), isNull);
+          expect(await sendAs(web, live(call, 'a')), 'nobody-listening');
+          final again = await listening();
+          expect(await sendAs(web, live(call, 'ab')), 'passed');
+          expect(await again.next(), 'text ab');
+          await again.close();
+        },
+      );
+
+      test('after a restart, is one process of each driver user to send and to '
+          'hear', () async {
+        await restart();
+        final listener = await listening();
+        expect(await sendAs(web, live(call, 'a')), 'passed');
+        await listener.close();
+        pid = 101;
+        expect(
+          await sendAs(web, live(call, 'a')),
+          'refused taking-driver-process-alive',
+        );
+        pid = 201;
+        expect(
+          await readAs(files, 'listen $permission'),
+          'refused not-taken $permission',
+        );
+      });
+
+      test('is heard by the user that took the permission, not another of its '
+          'driver', () async {
+        const second = 5008;
+        await startWith(
+          '$table$second take\n'
+          'driver: files $second=file-driver@suit-4.service\n',
+        );
+        unitOf[second] = 'file-driver@suit-4.service';
+        pid = 300;
+        expect(
+          await readAs(second, 'listen $permission'),
+          'refused not-taken $permission',
+        );
+      });
+
+      test('comes from the user that took the call, not another of its '
+          'driver', () async {
+        const second = 5008;
+        await startWith(
+          '$table$second take\ndriver: web $second=web-driver-2.service\n',
+        );
+        unitOf[second] = 'web-driver-2.service';
+        pid = 300;
+        expect(await sendAs(second, live(call, 'a')), 'refused not-owner');
+      });
+
+      test('is not passed once the permission has its outcome, though a slow '
+          'listener has yet to hear it ended', () async {
+        final listener = await listening();
+        listener.pause();
+        for (var n = 0; n < 60; n++) {
+          expect(await sendAs(web, live(call, 'x' * 65536)), 'passed');
+        }
+        pid = 200;
+        ok(
+          await sendAs(
+            files,
+            'outcome-of-proposed-action\n$permissionTake\nstopped',
+          ),
+        );
+        pid = 100;
+        expect(await sendAs(web, live(call, 'late')), 'nobody-listening');
+        listener.resume();
+        var last = '';
+        for (var next = await listener.next(); next != 'ended';) {
+          last = next!;
+          next = await listener.next();
+        }
+        expect(last, isNot(contains('late')));
+      });
+
+      test('is refused while a lost entry may have ended it', () async {
+        final lost = ok(await sendAs(loop, 'proposed\n$request\nlost'));
+        final listener = await listening();
+        await listener.close();
+        await service.close();
+        File('${dir.path}/objects/${lost.substring(0, 2)}/${lost.substring(2)}')
+            .deleteSync();
+        await restart();
+        expect(await sendAs(web, live(call, 'a')), 'refused hole $lost');
+        ok(await sendAs(loop, 'proposed\n$request\nlost'));
+        expect(await sendAs(web, live(call, 'a')), 'nobody-listening');
+      });
+
+      test('a call has one live permission, on its own Allow', () async {
+        expect(
+          await sendAs(flightDirector, livePermission(call, driver: 'web')),
+          'refused decided-again $call',
+        );
+        expect(
+          await sendAs(flightDirector, livePermission(call)),
+          'refused duplicate $permission',
+        );
+        final denied = ok(
+          await sendAs(
+            flightDirector,
+            'flight-director-decision-on-action\n-\n$request\n\ndenied',
+          ),
+        );
+        for (final on in [permission, callTake, proposal, denied, request]) {
+          expect(
+            await sendAs(flightDirector, livePermission(on)),
+            'refused live-text-not-on-an-allow',
+            reason: on,
+          );
+        }
+        // An Allow or a deny on an Allow is what it was before.
+        for (final body in [allow(call, 'files'), allow(permission, 'web')]) {
+          expect(
+            await sendAs(flightDirector, body),
+            startsWith('refused decided-again '),
+          );
+        }
+      });
+
+      test('no live permission is given once the trajectory closed', () async {
+        final other = ok(await sendAs(flightDirector, allow(request, 'web')));
+        ok(
+          await sendAs(
+            flightDirector,
+            'trajectory-closed\n-\n{"event":"${'e0' * 32}","by":"rules",'
+            '"trajectory":"$trajectory","mission":"$mission","reading":{}}',
+          ),
+        );
+        expect(
+          await sendAs(flightDirector, livePermission(other)),
+          'refused trajectory-closed $trajectory',
+        );
+      });
+
+      test("passes between is_logbook_client's two ends", () async {
+        final writer = LogbookWriter(socket.path);
+        final reader = LogbookReader(readSocket.path);
+        user = files;
+        pid = 200;
+        final heard = StreamIterator(
+          reader.listenForLiveText(ObjectId.parse(permission)!),
+        );
+        Future<LiveTextHeard> next() async {
+          expect(
+            await heard.moveNext().timeout(const Duration(seconds: 5)),
+            isTrue,
+          );
+          return heard.current;
+        }
+
+        expect(await next(), isA<ListeningForLiveText>());
+        user = web;
+        pid = 100;
+        Future<LiveTextAnswer> pass(String text) async => switch (await writer
+            .passLiveText(ObjectId.parse(call)!, LiveText.of(text)!)) {
+          LiveTextAnswered(:final answer) => answer,
+          LiveTextUnanswered(:final why) => fail(why),
+        };
+        expect(await pass('Hé'), isA<LiveTextPassed>());
+        expect((await next() as LiveTextArrived).text.text, 'Hé');
+        expect(await pass(''), isA<LiveTextPassed>());
+        expect((await next() as LiveTextArrived).text.text, '');
+        ok(await sendAs(web, 'outcome-of-proposed-action\n$callTake\nran'));
+        expect(await next(), isA<LiveTextEnded>());
+        expect(await heard.moveNext(), isFalse);
+        expect(
+          await pass('late'),
+          isA<LiveTextRefused>().having(
+            (r) => r.refusal,
+            'refusal',
+            const RefusedWithoutDetail(.notOwner),
+          ),
+        );
+        // files, from a process that is not its live one.
+        user = files;
+        await expectLater(
+          reader.listenForLiveText(ObjectId.parse(permission)!),
+          emitsError(isA<ReadRefused>()),
+        );
+        // A service that goes away has not ended the text.
+        final other = ok(await sendAs(flightDirector, allow(request, 'web')));
+        permission = ok(await sendAs(flightDirector, livePermission(other)));
+        pid = 200;
+        ok(await sendAs(files, take(permission, files)));
+        final cut = expectLater(
+          reader.listenForLiveText(ObjectId.parse(permission)!),
+          emitsInOrder([
+            isA<ListeningForLiveText>(),
+            emitsError(isA<ReadUnreachable>()),
+            emitsDone,
+          ]),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await restart();
+        await cut;
+      });
     });
 
     group('driver-process-serving and -stopped', () {
