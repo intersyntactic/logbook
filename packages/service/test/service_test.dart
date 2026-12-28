@@ -171,7 +171,7 @@ void main() {
         final alice = UserId.parse(7001)!;
         final bob = UserId.parse(7002)!;
         service = await LogbookService.start(
-          LogbookService.openRecord(dir)!,
+          dir,
           SenderTable.parse(
             bytesOf('alice turn witnessed\nbob turn\nreads: alice *\n'),
             uidOf: (name) => switch (name) {
