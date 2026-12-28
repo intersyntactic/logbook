@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Breaking: `kinds-each-user-may-send` is now a kind only the service writes,
+so `Kind.parse` refuses it and a sender table naming it no longer parses.
+
+- **`Kind.kindsEachUserMaySend`**, the kind `kinds-each-user-may-send`,
+  which only the service writes, straight after each `started`.
+- **`KindsEachUserMaySend`**, its body: the `started` it belongs to and the
+  kinds each user may send under that table, by uid. `sendersOf(kind)`,
+  `sendable` and `kindsOf(user)` ask it; `parse` reads back only the one
+  form `encode` writes.
+
 ## 0.11.0
 
 Breaking.

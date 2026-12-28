@@ -2,8 +2,8 @@
 /// digits, `.`, `_` and `-`. Never `-`, which reads as "no previous entry".
 ///
 /// A kind is either a [SenderWritableKind], which a sender may write, or one
-/// only the service writes: [started], [usersAssignedUids], [readAccepted]
-/// and [readRefused]. [parse] returns only the first, so code that takes a
+/// only the service writes: [started], [kindsEachUserMaySend],
+/// [usersAssignedUids], [readAccepted] and [readRefused]. [parse] returns only the first, so code that takes a
 /// [SenderWritableKind] cannot be handed one of the service's.
 final class Kind {
   Kind._(this.name);
@@ -12,6 +12,11 @@ final class Kind {
 
   /// The kind of the entry the service adds on every start.
   static final started = Kind._('started');
+
+  /// The root the service writes right after each [started], recording the
+  /// kinds each user may send under its table, by the uids it enforces; its
+  /// body is a `KindsEachUserMaySend`.
+  static final kindsEachUserMaySend = Kind._('kinds-each-user-may-send');
 
   /// The root the service writes right after accepting a
   /// [usersAssignedToTrajectory], recording its two users' uids.
@@ -74,6 +79,7 @@ final class Kind {
   static final _named = {
     for (final kind in [
       started,
+      kindsEachUserMaySend,
       usersAssignedUids,
       readAccepted,
       readRefused,

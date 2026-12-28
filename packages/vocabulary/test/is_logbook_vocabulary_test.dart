@@ -90,7 +90,7 @@ void main() {
       final statics = RegExp(
         r"static final \w+ = (Kind|SenderWritableKind)\._\(\s*'([^']+)'",
       ).allMatches(source).toList();
-      expect(statics, hasLength(13));
+      expect(statics, hasLength(14));
       for (final m in statics) {
         final name = m[2]!;
         final kind = Kind.read(name);

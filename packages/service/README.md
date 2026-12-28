@@ -61,7 +61,15 @@ doesn't give that user, refuses bytes it already holds
 (`refused duplicate <id>`), and refuses an entry whose previous isn't its
 chain's tip, naming the tip. It answers `ok <id>` or `refused <why>`. On
 every start it adds a `started` entry holding the sender table in force,
-naming the last `started` as its previous.
+naming the last `started` as its previous, and straight after it a
+`kinds-each-user-may-send` entry: the id of that `started` on its first
+line, then a line per user, `<uid> <kind> <kind>…`, giving the kinds each
+user may send by the uid the service found for it at that start. A reader
+that must know who may send a kind (the flight director checking that only
+it may send its decisions) reads this, with `KindsEachUserMaySend` from
+is_logbook_vocabulary, rather than parsing the table and looking names up
+itself, which could find other uids than the service did. Only the service
+writes this kind; no sender table can give it to a user.
 
 An entry's id is the sha256 of the bytes sent, header and all: the
 `ObjectId` of what it records. A sender can compute it before sending, and
@@ -121,7 +129,11 @@ too.
   bytes itself at the next start, as long as the sender table hasn't
   changed. Until then every `once:` kind with no entry yet waits on it (see
   One of a kind), so after changing the table, put the old one back for
-  one start to heal it.
+  one start to heal it. Its `kinds-each-user-may-send` heals the same way,
+  and also only while every user in the table still has the uid it had
+  then: its bytes hold the uids, and the service finds them again to
+  rebuild it. After a user's uid changes, give that user the old uid back
+  for one start, as for a `users-assigned-uids`.
 - A `mission-ended` or `trajectory-closed` after a hole still closes what it
   names.
 - A hole may be a `trajectory-closed` or `mission-ended` whose bytes are
