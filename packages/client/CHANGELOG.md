@@ -5,6 +5,9 @@
 - **Breaking: on is_logbook_vocabulary ^0.12.0**, which no longer has
   `LogbookEntry` and `EntryHash`, and where `kinds-each-user-may-send` is a
   kind only the service writes.
+- **`LogbookWriter.passLiveText`** and **`LogbookReader.listenForLiveText`**:
+  a model call's text, passed to one driver as it is written and never
+  recorded. They need a service with `live` and `listen`.
 
 ## 0.16.1
 

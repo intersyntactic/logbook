@@ -428,6 +428,36 @@ against the unit (see Takes).
   driver alone, nor a kind that closes or assigns a trajectory, which is on
   no trajectory's chain, nor a driver no `driver:` line names.
 
+#### Live text
+
+A model's reply can be shown while it is written. Its text is passed from
+one driver to another and **never recorded**; what the logbook holds is the
+permission for it, and the finished answer in the call's outcome.
+
+The flight director writes the permission straight after the call's `Allow`:
+a second `Allow`, whose proposal is the first and whose head has a `live-text`
+line after `valid-until`. A call has one at most (a second is `decided-again
+<call>`), and one on anything but an ordinary `Allow` is refused
+`live-text-not-on-an-allow`. The driver it names takes it as it takes any
+`Allow`, and owes it an outcome.
+
+- **Sending**, on the write socket: `live <call> <length>`, a newline, and
+  that many bytes of UTF-8, at most 64 KiB. `<call>` is the call's `Allow`.
+  Each text is all of the reply so far, so a lost one costs nothing. The
+  answer is `passed`, `nobody-listening` or `refused <why>`. The sender must be
+  the user whose take holds the call, from its live driver process, with
+  nothing after the take and the trajectory open.
+- **Listening**, on the read socket: `listen <permission>`. The answer is
+  `listening`, then `text <length>` and its bytes for each text, then `ended`
+  once the call has its outcome, the permission has its own, or the
+  trajectory is over. The listener must be the user whose take holds the
+  permission, from its live driver process: `refused unknown <permission>`
+  when it is not its driver's to know of, `not-taken` when it holds no open
+  take of it, `already-listening` when another connection is listening.
+
+The service keeps one text for a slow listener, and a newer one replaces
+it. It keeps none for an absent one.
+
 #### Admissions
 
 An `event-admitted-to-mission` is the docking station admitting an entry,

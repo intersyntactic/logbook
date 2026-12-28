@@ -24,6 +24,14 @@ so `Kind.parse` refuses it and a sender table naming it no longer parses.
 - **`event-admitted-to-mission-body`**, the refusal of one whose body is not
   that.
 - Depends on checked_json, which reads that body.
+- **`AllowHead.liveText`**, the head line `live-text`: the `Allow` is a live
+  permission, whose proposal is a model call's `Allow` and whose driver is
+  passed that call's text as it is written. False unless given.
+- **`LiveText`**, **`LiveTextRequest`** and **`LiveTextAnswer`**: text the
+  service passes on and never records, the request that sends it and the line
+  it is answered with.
+- **`live-text-not-on-an-allow`** and **`live-text-request`**, the refusals of
+  a live permission in the wrong place and of a request that is not one.
 
 ## 0.11.0
 

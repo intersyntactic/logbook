@@ -66,6 +66,16 @@
 /// entry: a deployment that moves to
 /// them starts a fresh logbook rather than carrying older chains across.
 ///
+/// Live text is the one thing the service passes on without recording it: all
+/// of a model call's text so far, from the driver that took the call to the
+/// driver that took its live permission. A live permission is an `Allow` with
+/// a `live-text` line, whose proposal is the call's own `Allow`; a call has
+/// one at most. A [LiveTextRequest] on the write socket sends the text, and
+/// `listen <permission>` on the read socket receives it. Text nobody is
+/// listening for is dropped. Every text is checked when it is sent: the call
+/// is still its sender's take, the permission still its listener's, and their
+/// trajectory open.
+///
 /// An entry whose bytes are missing or corrupt is a hole: the logbook
 /// recorded it, but not what it said, so not which chain it extended. A
 /// chain the hole starts, or whose tip comes before it, is refused
@@ -1502,6 +1512,21 @@ final class LogbookService {
       if (driver != null) return const RefusedWithoutDetail(.notOwner);
       return _refuseOnceEnded(trajectory);
     }
+    return _refuseUnlessTaker(user, start, allowed, trajectory, process);
+  }
+
+  /// Why [user] may not act under [allowed], the `Allow` that starts the chain
+  /// [start], on [trajectory]; null when it may: its take took the `Allow` and
+  /// nothing follows it, it is still a user of the `Allow`'s driver, and
+  /// [process] is its live driver process.
+  WriteRefusal? _refuseUnlessTaker(
+    UserId user,
+    ObjectId start,
+    _DecisionChain allowed,
+    _Trajectory trajectory,
+    _SenderProcess process,
+  ) {
+    final driver = _senders.driverOf(user)?.driver;
     final taken = allowed.taken;
     if (taken == null && driver == allowed.driver) {
       if (_holeOn(start) case final hole?) return RefusedHole(hole);
@@ -1811,16 +1836,36 @@ final class LogbookService {
   /// trajectory, and is refused once it is closed or its mission ended. A
   /// hole after the
   /// entry may be a decision on it whose bytes are lost, so none is accepted
-  /// until the hole's bytes are sent again.
+  /// until the hole's bytes are sent again. A live permission attaches to an
+  /// `Allow` that is not one itself, and to nothing else.
   WriteRefusal? _refuseDecision(DecisionBody decision) {
     final proposal = decision.proposal;
     if (!_entries.containsKey(proposal)) return RefusedUnknown(proposal);
+    final livePermission = switch (decision.head) {
+      AllowHead(:final liveText) => liveText,
+      DenyHead() => false,
+    };
+    // Before `decided-again`, which then says only that the call has a live
+    // permission already.
+    if (livePermission && _callAt(proposal) == null) {
+      return switch (_ownerAt(_chainOf[proposal])) {
+        _OwnerUnread(:final hole) => RefusedHole(hole),
+        _DecisionChain() ||
+        _ServiceChain() ||
+        _NoTrajectory() ||
+        _OwnedByTrajectory() => const RefusedWithoutDetail(
+          .liveTextNotOnAnAllow,
+        ),
+      };
+    }
     if (_decisionOn.containsKey(proposal)) {
       return RefusedDecidedAgain(proposal);
     }
     // No chain for an entry the logbook holds with no header: a deny may
     // still attach to it; an Allow, needing a trajectory, may not.
-    final owner = _ownerAt(_chainOf[proposal]);
+    final owner = livePermission
+        ? _trajectoryOwnerAt(_chainOf[proposal])
+        : _ownerAt(_chainOf[proposal]);
     switch (owner) {
       // An entry on a decision chain (the decision, or what follows it) is
       // that chain's proposal, decided already.
@@ -2126,10 +2171,13 @@ final class LogbookService {
       }
       // Closed while it was read: the logbook takes nothing more.
       if (_closing) return;
+      final bytes = request.takeBytes();
       final answer = tooLarge
-          ? const RefusedWithoutDetail(.tooLarge)
-          : _answer(reading, request.takeBytes(), process);
-      socket.add(utf8.encode('${answer.toLine()}\n'));
+          ? const RefusedWithoutDetail(.tooLarge).toLine()
+          : LiveTextRequest.starts(bytes)
+          ? _passOn(reading, bytes, process).toLine()
+          : _answer(reading, bytes, process).toLine();
+      socket.add(utf8.encode('$answer\n'));
       await socket.close();
     } on SocketException {
       socket.destroy();
@@ -2137,6 +2185,107 @@ final class LogbookService {
       _accepted.remove(socket);
       process.done();
     }
+  }
+
+  /// The chain of [entry] when [entry] is an `Allow` that is not a live
+  /// permission, which is what a live permission may attach to; null
+  /// otherwise.
+  _DecisionChain? _callAt(ObjectId entry) => switch (_ownerAt(entry)) {
+    final _DecisionChain chain
+        when chain.allow != null && !chain.allow!.liveText =>
+      chain,
+    _DecisionChain() ||
+    _ServiceChain() ||
+    _NoTrajectory() ||
+    _OwnedByTrajectory() ||
+    _OwnerUnread() => null,
+  };
+
+  /// Passes the text in [request], a [LiveTextRequest] from the user in
+  /// [reading], to the driver listening on its call's live permission, and
+  /// records nothing.
+  LiveTextAnswer _passOn(
+    SocketUserReading reading,
+    Uint8List request,
+    _SenderProcess process,
+  ) {
+    if (request.length > LiveTextRequest.maxBytes) {
+      return const LiveTextRefused(RefusedWithoutDetail(.tooLarge));
+    }
+    final live = LiveTextRequest.parse(request);
+    if (live == null) {
+      return const LiveTextRefused(RefusedWithoutDetail(.liveTextRequest));
+    }
+    final UserId user;
+    switch (reading) {
+      case UserRead(user: final read):
+        user = read;
+      case Unread():
+        return const LiveTextRefused(
+          RefusedWithoutDetail(.notAUserOfTheDriver),
+        );
+    }
+    if (_refuseLiveText(user, live.call, process) case final refusal?) {
+      return LiveTextRefused(refusal);
+    }
+    _holdDriverProcess(user, process);
+    final permission = _decisionOn[live.call];
+    return permission != null &&
+            (_reads?.passOn(permission, live.text) ?? false)
+        ? const LiveTextPassed()
+        : const NobodyListening();
+  }
+
+  /// Why [user] may not send the live text of [call]; null when it may (see
+  /// [_refuseUnlessTaker]).
+  WriteRefusal? _refuseLiveText(
+    UserId user,
+    ObjectId call,
+    _SenderProcess process,
+  ) {
+    if (!_entries.containsKey(call)) return RefusedUnknown(call);
+    if (_holes.contains(call)) return RefusedHole(call);
+    final chain = _callAt(call);
+    if (chain == null) return const RefusedWithoutDetail(.notOwner);
+    return switch (chain.trajectoryOwner) {
+      _OwnedByTrajectory(:final trajectory) => _refuseUnlessTaker(
+        user,
+        call,
+        chain,
+        trajectory,
+        process,
+      ),
+      _OwnerUnread(:final hole) => RefusedHole(hole),
+      _NoTrajectory() => const RefusedWithoutDetail(.notOwner),
+    };
+  }
+
+  /// Whether no more text can pass under the live permission [permission]:
+  /// its take or its call's has an entry after it, its call was never taken
+  /// and can't be now, or their trajectory has ended. Not while any of that
+  /// is in lost bytes.
+  bool _liveTextEnded(ObjectId permission) {
+    final _DecisionChain chain;
+    switch (_ownerAt(permission)) {
+      case final _DecisionChain decision:
+        chain = decision;
+      case _ServiceChain() ||
+          _NoTrajectory() ||
+          _OwnedByTrajectory() ||
+          _OwnerUnread():
+        return false;
+    }
+    if (chain.trajectoryOwner case _OwnedByTrajectory(:final trajectory)
+        when !_open(trajectory)) {
+      return true;
+    }
+    if (!(chain.taken?.open ?? false)) return true;
+    final call = chain.proposal;
+    return switch (_callAt(call)) {
+      _DecisionChain(:final taken?) => !taken.open,
+      _DecisionChain() => _tipOf[call] != call,
+      null => false,
+    };
   }
 
   /// Checks [request] from the user in [reading] and adds it, all in one
@@ -2253,7 +2402,13 @@ final class _Readers implements ReadableLogbook {
         process.close();
       }
     }
-    return _ReaderView(_service, senders._reads[reader], driver);
+    return _ReaderView(
+      _service,
+      senders._reads[reader],
+      driver,
+      reader,
+      connection,
+    );
   }
 
   /// Adds [read] as a root naming the `started` entry of this run, so no
@@ -2289,11 +2444,19 @@ final class _Readers implements ReadableLogbook {
 /// lines, on an open trajectory: that grant starts after the entries it
 /// covers, so a subscription, which has passed them, never sends them.
 final class _ReaderView implements LogAsReaderSeesIt {
-  _ReaderView(this._service, this._grant, this._driver);
+  _ReaderView(
+    this._service,
+    this._grant,
+    this._driver,
+    this._reader,
+    this._connection,
+  );
 
   final LogbookService _service;
   final _KindsRead? _grant;
   final DriverName? _driver;
+  final UserId _reader;
+  final Socket _connection;
 
   /// The kinds on a decision chain, which a driver's users subscribe to.
   static final _decisionChainKinds = {
@@ -2416,6 +2579,42 @@ final class _ReaderView implements LogAsReaderSeesIt {
       _EveryKind() => raw,
       _SomeKinds() || null => null,
     });
+  }
+
+  /// A live permission is its driver's to know of, and the user's whose take
+  /// took it to listen on, from that user's live driver process.
+  @override
+  ListenAnswer listen(ObjectId permission) {
+    final _DecisionChain chain;
+    switch (_service._ownerAt(permission)) {
+      case final _DecisionChain decision
+          when _driver != null &&
+              decision.driver == _driver &&
+              (decision.allow?.liveText ?? false):
+        chain = decision;
+      case _DecisionChain() ||
+          _ServiceChain() ||
+          _NoTrajectory() ||
+          _OwnedByTrajectory() ||
+          _OwnerUnread():
+        return MayNotListen(Unknown(permission));
+    }
+    final taken = chain.taken;
+    if (taken == null || taken.user != _reader || !taken.open) {
+      return MayNotListen(NotTaken(permission));
+    }
+    final process = _SenderProcess(
+      () => _service._readDriverProcess(_connection),
+    );
+    try {
+      if (_service._refuseDriverProcess(_reader, process) != null) {
+        return MayNotListen(NotTaken(permission));
+      }
+      _service._holdDriverProcess(_reader, process);
+    } finally {
+      process.done();
+    }
+    return MayListen(() => _service._liveTextEnded(permission));
   }
 
   SeenEntry _seen(ObjectId entry, _Header? header, Uint8List bytes) => (

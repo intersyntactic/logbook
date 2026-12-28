@@ -54,6 +54,29 @@ abstract interface class LogAsReaderSeesIt {
 
   /// The last entry the reader may see on [entry]'s chain.
   TipAnswer tip(ObjectId entry);
+
+  /// Whether the reader may be passed the live text under [permission].
+  ListenAnswer listen(ObjectId permission);
+}
+
+/// What `listen` finds.
+sealed class ListenAnswer {
+  const ListenAnswer();
+}
+
+/// The reader may listen, until [ended] says no more text can come.
+final class MayListen extends ListenAnswer {
+  const MayListen(this.ended);
+
+  /// Whether the text has ended, read now.
+  final bool Function() ended;
+}
+
+/// The reader may not listen, for [refusal].
+final class MayNotListen extends ListenAnswer {
+  const MayNotListen(this.refusal);
+
+  final ReadRefusal refusal;
 }
 
 /// A subscription's walk through the logbook's order.
@@ -350,6 +373,46 @@ final class Unknown extends ReadRefusal {
   int get hashCode => (Unknown).hashCode;
 }
 
+/// A live permission of the reader's driver that the reader may not listen
+/// on: its user has no open take of it, or another process of that user is the
+/// live one.
+final class NotTaken extends ReadRefusal {
+  const NotTaken(this.permission);
+
+  final ObjectId permission;
+
+  @override
+  String get why => 'not-taken ${permission.hex}';
+
+  @override
+  String get name => 'not-taken';
+
+  @override
+  bool operator ==(Object other) => other is NotTaken;
+
+  @override
+  int get hashCode => (NotTaken).hashCode;
+}
+
+/// A live permission another connection is listening on.
+final class AlreadyListening extends ReadRefusal {
+  const AlreadyListening(this.permission);
+
+  final ObjectId permission;
+
+  @override
+  String get why => 'already-listening ${permission.hex}';
+
+  @override
+  String get name => 'already-listening';
+
+  @override
+  bool operator ==(Object other) => other is AlreadyListening;
+
+  @override
+  int get hashCode => (AlreadyListening).hashCode;
+}
+
 /// A read the service records: an accepted subscription, or a refusal.
 sealed class ReadRecord {
   const ReadRecord();
@@ -425,6 +488,9 @@ final class ReadSocket {
   final ReadableLogbook _logbook;
   final SocketUserReader _socketUserReader;
   final _subscriptions = <_Subscription>{};
+
+  /// The one listener on each live permission that has one.
+  final _listeners = <ObjectId, _Listener>{};
   final _refusals = <(UserId?, ReadRefusal), int>{};
   final _accepted = <UserId, int>{};
 
@@ -477,6 +543,50 @@ final class ReadSocket {
     for (final subscription in _subscriptions.toList()) {
       _pump(subscription);
     }
+    for (final listener in _listeners.values.toList()) {
+      _sendNext(listener);
+    }
+  }
+
+  /// Passes [text] to whoever listens on [permission], in place of any text
+  /// still waiting for it. False when nobody does, or no more may come.
+  bool passOn(ObjectId permission, LiveText text) {
+    final listener = _listeners[permission];
+    if (listener == null || listener.ended()) return false;
+    listener.waiting = text;
+    _sendNext(listener);
+    return true;
+  }
+
+  /// Sends [listener] the text waiting for it, or `ended` when none is and
+  /// none can come. Nothing while an earlier text is on its way, so a listener
+  /// that stops reading holds one text here and one in its socket.
+  void _sendNext(_Listener listener) {
+    if (listener.sending) return;
+    final socket = listener.socket;
+    final text = listener.waiting;
+    if (text == null) {
+      if (!listener.ended()) return;
+      _listeners.remove(listener.permission);
+      socket
+        ..add(ascii.encode('ended\n'))
+        ..close();
+      return;
+    }
+    listener.waiting = null;
+    socket
+      ..add(ascii.encode('text ${text.bytes.length}\n'))
+      ..add(text.bytes);
+    _flush(listener);
+  }
+
+  /// Waits for what was just added to go to [listener], then sends the next.
+  void _flush(_Listener listener) {
+    listener.sending = true;
+    listener.socket.flush().then((_) {
+      listener.sending = false;
+      if (_listeners[listener.permission] == listener) _sendNext(listener);
+    }, onError: (Object _) => _drop(listener.socket));
   }
 
   /// Ends every connection, subscribed or still sending its request, and
@@ -487,6 +597,7 @@ final class ReadSocket {
       subscription.dropped = true;
     }
     _subscriptions.clear();
+    _listeners.clear();
     for (final socket in _connections.toList()) {
       socket.destroy();
     }
@@ -495,6 +606,7 @@ final class ReadSocket {
 
   void _drop(Socket socket) {
     _connections.remove(socket);
+    _listeners.removeWhere((_, listener) => listener.socket == socket);
     _subscriptions.removeWhere((subscription) {
       if (subscription.socket != socket) return false;
       subscription.dropped = true;
@@ -520,7 +632,7 @@ final class ReadSocket {
   /// two.
   static bool _isRecorded(int count) => count & (count - 1) == 0;
 
-  /// `get <entry>`, `tip <entry>`, or `subscribe <kinds> from <entry>`, from
+  /// `get <entry>`, `tip <entry>`, `listen <permission>`, or `subscribe <kinds> from <entry>`, from
   /// the user in [reading]: `<kinds>` is `*` or names joined by commas, and
   /// what comes after `from` is an entry, or `start` for the logbook's start.
   void _answer(Socket socket, SocketUserReading reading, String request) {
@@ -569,6 +681,21 @@ final class ReadSocket {
             say('nochain ${entry.hex}');
           case TipNotHeld():
             refuse(user, Unknown(entry));
+        }
+      case ['listen', final hex] when ObjectId.parse(hex) != null:
+        final permission = ObjectId.parse(hex)!;
+        switch (view.listen(permission)) {
+          case MayNotListen(:final refusal):
+            refuse(user, refusal);
+          case MayListen(:final ended):
+            if (_listeners.containsKey(permission)) {
+              return refuse(user, AlreadyListening(permission));
+            }
+            // No record: the take this listener holds is one.
+            final listener = _Listener(socket, permission, ended);
+            _listeners[permission] = listener;
+            socket.add(ascii.encode('listening\n'));
+            _flush(listener);
         }
       case ['subscribe', final words, 'from', final after]:
         final kinds = KindsAsked.parse(words);
@@ -686,6 +813,23 @@ final class ReadSocket {
 
   static String _hex(Uint8List bytes) =>
       bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+}
+
+/// A reader passed the live text under [permission], on [socket].
+final class _Listener {
+  _Listener(this.socket, this.permission, this.ended);
+
+  final Socket socket;
+  final ObjectId permission;
+
+  /// Whether no more text can come, read now.
+  final bool Function() ended;
+
+  /// The newest text not yet on its way.
+  LiveText? waiting;
+
+  /// Whether something is on its way to the reader.
+  var sending = false;
 }
 
 /// A reader subscribed through [view], on [socket], walking [feed].

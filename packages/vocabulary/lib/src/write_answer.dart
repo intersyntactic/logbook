@@ -288,7 +288,15 @@ enum RefusalWithoutDetail {
 
   /// A `driver-version-expected` whose body is not a driver version
   /// expected body.
-  driverVersionExpectedBody('driver-version-expected-body');
+  driverVersionExpectedBody('driver-version-expected-body'),
+
+  /// An `Allow` with a `live-text` line whose proposal is not an `Allow`
+  /// without one.
+  liveTextNotOnAnAllow('live-text-not-on-an-allow'),
+
+  /// A `live` request that is not `live <id> <length>` and then that many
+  /// bytes of UTF-8.
+  liveTextRequest('live-text-request');
 
   const RefusalWithoutDetail(this.wire);
 
@@ -322,7 +330,9 @@ enum RefusalWithoutDetail {
     notAUserOfTheDriver ||
     takeBody ||
     takeUserNotSender ||
-    driverVersionExpectedBody => false,
+    driverVersionExpectedBody ||
+    liveTextNotOnAnAllow ||
+    liveTextRequest => false,
   };
 
   static final _byWire = {for (final r in values) r.wire: r};

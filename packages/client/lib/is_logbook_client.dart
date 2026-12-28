@@ -25,6 +25,11 @@
 ///   entry in no chain.
 /// - `get <id>`: that entry, with the logbook's 96 bytes for it when the
 ///   reader may read every kind.
+/// - `listen <id>`: the live text under that live permission, as it is sent.
+///
+/// Live text is passed on and never recorded:
+/// [LogbookWriter.passLiveText] sends it and [LogbookReader.listenForLiveText]
+/// receives it.
 ///
 /// Everything the service sends is read strictly, and every entry is
 /// checked against its id: a line or frame it never sends, or bytes that are
@@ -155,6 +160,26 @@ final class Unanswered extends WriteResult {
   final String why;
 }
 
+/// What became of one live text.
+sealed class LiveTextResult {
+  const LiveTextResult();
+}
+
+/// The service answered [answer].
+final class LiveTextAnswered extends LiveTextResult {
+  const LiveTextAnswered(this.answer);
+
+  final LiveTextAnswer answer;
+}
+
+/// No answer could be read, for [why]: the text may or may not have been
+/// passed on. The next text replaces it either way.
+final class LiveTextUnanswered extends LiveTextResult {
+  const LiveTextUnanswered(this.why);
+
+  final String why;
+}
+
 /// The service's write socket at [socketPath].
 final class LogbookWriter {
   const LogbookWriter(
@@ -164,7 +189,8 @@ final class LogbookWriter {
 
   final String socketPath;
 
-  /// How long [write] waits for an answer before it says [Unanswered].
+  /// How long [write] and [passLiveText] wait for an answer before they say
+  /// there was none.
   final Duration timeout;
 
   /// Records [body] as an entry of [kind] after [previous], or starting a
@@ -185,6 +211,30 @@ final class LogbookWriter {
               ..add(body))
             .takeBytes();
     final sent = ObjectId.of(request);
+    return switch (await _send(request)) {
+      (final text?, _) => WriteResult.read(text, sent),
+      (null, final why) => Unanswered(why),
+    };
+  }
+
+  /// Passes [text], all of the reply so far, to the driver listening for the
+  /// live text of [call], the `Allow` this user took. Nothing is recorded.
+  /// Wait for each result before sending the next, or they may arrive in the
+  /// other order.
+  Future<LiveTextResult> passLiveText(ObjectId call, LiveText text) async {
+    final (answer, why) = await _send(LiveTextRequest(call, text).encode());
+    if (answer == null) return LiveTextUnanswered(why);
+    final line = answer.endsWith('\n')
+        ? LiveTextAnswer.parse(answer.substring(0, answer.length - 1))
+        : null;
+    return line == null
+        ? LiveTextUnanswered('not an answer the service gives: $answer')
+        : LiveTextAnswered(line);
+  }
+
+  /// Sends [request] on a connection of its own and reads all the service
+  /// says back: null, and why, when it says nothing within [timeout].
+  Future<(String?, String)> _send(Uint8List request) async {
     Socket? socket;
     try {
       return await () async {
@@ -197,16 +247,14 @@ final class LogbookWriter {
         // is what tells it the request is whole.
         await socket!.close();
         final text = await utf8.decoder.bind(socket!).join();
-        return text.isEmpty
-            ? const Unanswered('closed before answering')
-            : WriteResult.read(text, sent);
+        return text.isEmpty ? (null, 'closed before answering') : (text, '');
       }().timeout(timeout);
     } on TimeoutException {
-      return Unanswered('no answer within $timeout');
+      return (null, 'no answer within $timeout');
     } on SocketException catch (e) {
-      return Unanswered('socket: ${e.message}');
+      return (null, 'socket: ${e.message}');
     } on FormatException catch (e) {
-      return Unanswered('not text: ${e.message}');
+      return (null, 'not text: ${e.message}');
     } finally {
       socket?.destroy();
     }
@@ -277,6 +325,29 @@ final class CaughtUp extends Subscribed {
     final head? => _entryIdOf(head),
     null => null,
   };
+}
+
+/// What listening for live text hands on.
+sealed class LiveTextHeard {
+  const LiveTextHeard();
+}
+
+/// The service accepted the listener: every text sent from now is for it.
+final class ListeningForLiveText extends LiveTextHeard {
+  const ListeningForLiveText();
+}
+
+/// All of the reply so far, in place of any [text] before it.
+final class LiveTextArrived extends LiveTextHeard {
+  const LiveTextArrived(this.text);
+
+  final LiveText text;
+}
+
+/// No more text can come: the call has its outcome, or its trajectory has
+/// ended. The last thing heard.
+final class LiveTextEnded extends LiveTextHeard {
+  const LiveTextEnded();
 }
 
 /// What `get` found.
@@ -407,59 +478,122 @@ final class LogbookReader {
   /// while the logbook is quiet. Wrap it with `where`, `map`, `expand`,
   /// `asyncMap` or `transform`, or a `StreamController` whose `onCancel`
   /// cancels this subscription; each passes the cancel straight through.
-  Stream<Subscribed> subscribe({Set<Kind>? kinds, ObjectId? from}) {
+  Stream<Subscribed> subscribe({Set<Kind>? kinds, ObjectId? from}) => _follow(
+    () {
+      if (kinds != null && kinds.isEmpty) {
+        throw ArgumentError.value(kinds, 'kinds', 'is empty; null means every');
+      }
+      final names = kinds == null ? '*' : kinds.map((k) => k.name).join(',');
+      return 'subscribe $names from ${from?.hex ?? 'start'}';
+    },
+    (line, frames) async {
+      switch (line.split(' ')) {
+        case ['caught-up', 'start']:
+          return const CaughtUp(null);
+        case ['caught-up', final hex] when ObjectId.parse(hex) != null:
+          return CaughtUp(ObjectId.parse(hex));
+        case ['entry', final hex, _, _, _, _]:
+          final read = await _readEntry(line, frames);
+          if (read is! GotEntry) {
+            throw ReadBroken('entry $hex: subscribed without a header');
+          }
+          return read.entry;
+        case ['failed', 'unreadable', final hex, final why]
+            when ObjectId.parse(hex) != null &&
+                Unreadable.values.asNameMap()[why] != null:
+          throw ReadUnreadableEntry(
+            ObjectId.parse(hex)!,
+            Unreadable.values.asNameMap()[why]!,
+          );
+        case ['failed', _, ...]:
+          throw ReadFailed(line.substring('failed '.length));
+        default:
+          throw ReadBroken('not a subscribe frame: $line');
+      }
+    },
+    closed: () {},
+  );
+
+  /// The live text under [permission], a live permission this user took:
+  /// [ListeningForLiveText], then a [LiveTextArrived] for each text, then
+  /// [LiveTextEnded], and the stream is done. A slow listener misses texts
+  /// that newer ones replaced. Cancelling it closes the socket, and texts sent
+  /// after that are dropped.
+  ///
+  /// Errors with a [ReadFailure] and ends: [ReadRefused] when this user may
+  /// not listen, and [ReadUnreachable] when the service went away before the
+  /// text ended, when listening again goes on from the next text.
+  Stream<LiveTextHeard> listenForLiveText(ObjectId permission) {
+    var ended = false;
+    return _follow(
+      () => 'listen ${permission.hex}',
+      (line, frames) async {
+        if (ended) throw ReadBroken('a frame after ended: $line');
+        switch (line.split(' ')) {
+          case ['listening']:
+            return const ListeningForLiveText();
+          case ['ended']:
+            ended = true;
+            return const LiveTextEnded();
+          case ['text', final length] when _lengthOf(length) != null:
+            final bytes = await frames.bytes(_lengthOf(length)!);
+            if (bytes == null) {
+              throw const ReadUnreachable('closed inside a text');
+            }
+            final text = LiveText.parse(bytes);
+            if (text == null) throw const ReadBroken('a text not in UTF-8');
+            return LiveTextArrived(text);
+          default:
+            throw ReadBroken('not a live text frame: $line');
+        }
+      },
+      closed: () {
+        if (!ended) throw const ReadUnreachable('closed before the text ended');
+      },
+    );
+  }
+
+  /// [word] as the length of a live text; null when it is none.
+  static int? _lengthOf(String word) => switch (int.tryParse(word)) {
+    final length?
+        when length >= 0 && length <= LiveText.maxBytes && word == '$length' =>
+      length,
+    _ => null,
+  };
+
+  /// What the service sends for [request], for as long as the stream is
+  /// listened to: each frame line, read with what follows it by [read].
+  /// [closed] runs when the service closes between frames, and throws when it
+  /// should not have. Errors with a [ReadFailure] and ends.
+  Stream<T> _follow<T>(
+    String Function() request,
+    Future<T> Function(String line, _Frames frames) read, {
+    required void Function() closed,
+  }) {
     // Not an async* generator: its cancel waits for the next yield, which
-    // never comes while the subscription waits for an entry.
-    final out = StreamController<Subscribed>();
+    // never comes while the service has nothing to send.
+    final out = StreamController<T>();
     Socket? socket;
     _Frames? frames;
     var cancelled = false;
 
-    Future<void> read() async {
+    Future<void> follow() async {
       try {
-        if (kinds != null && kinds.isEmpty) {
-          throw ArgumentError.value(
-            kinds,
-            'kinds',
-            'is empty; null means every',
-          );
-        }
-        final names = kinds == null ? '*' : kinds.map((k) => k.name).join(',');
+        final line = request();
         socket = await _connect();
         if (cancelled) return;
-        socket!.add(
-          ascii.encode('subscribe $names from ${from?.hex ?? 'start'}\n'),
-        );
+        socket!.add(ascii.encode('$line\n'));
         frames = _Frames(socket!);
         while (true) {
           final line = await frames!.line();
-          if (line == null || cancelled) return;
-          switch (line.split(' ')) {
-            case ['caught-up', 'start']:
-              out.add(const CaughtUp(null));
-            case ['caught-up', final hex] when ObjectId.parse(hex) != null:
-              out.add(CaughtUp(ObjectId.parse(hex)));
-            case ['entry', final hex, _, _, _, _]:
-              final read = await _readEntry(line, frames!);
-              if (read is! GotEntry) {
-                throw ReadBroken('entry $hex: subscribed without a header');
-              }
-              if (cancelled) return;
-              out.add(read.entry);
-            case ['refused', _, ...]:
-              throw ReadRefused(line.substring('refused '.length));
-            case ['failed', 'unreadable', final hex, final why]
-                when ObjectId.parse(hex) != null &&
-                    Unreadable.values.asNameMap()[why] != null:
-              throw ReadUnreadableEntry(
-                ObjectId.parse(hex)!,
-                Unreadable.values.asNameMap()[why]!,
-              );
-            case ['failed', _, ...]:
-              throw ReadFailed(line.substring('failed '.length));
-            default:
-              throw ReadBroken('not a subscribe frame: $line');
+          if (cancelled) return;
+          if (line == null) return closed();
+          if (line.startsWith('refused ')) {
+            throw ReadRefused(line.substring('refused '.length));
           }
+          final item = await read(line, frames!);
+          if (cancelled) return;
+          out.add(item);
         }
       } on SocketException catch (e) {
         if (!cancelled) out.addError(ReadUnreachable('socket: ${e.message}'));
@@ -476,7 +610,7 @@ final class LogbookReader {
     late final Future<void> reading;
     out
       ..onListen = () {
-        reading = read();
+        reading = follow();
       }
       ..onCancel = () async {
         cancelled = true;

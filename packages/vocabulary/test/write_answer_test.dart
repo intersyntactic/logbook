@@ -108,6 +108,12 @@ void main() {
     'refused driver-version-expected-body': const RefusedWithoutDetail(
       RefusalWithoutDetail.driverVersionExpectedBody,
     ),
+    'refused live-text-not-on-an-allow': const RefusedWithoutDetail(
+      RefusalWithoutDetail.liveTextNotOnAnAllow,
+    ),
+    'refused live-text-request': const RefusedWithoutDetail(
+      RefusalWithoutDetail.liveTextRequest,
+    ),
     'refused kind-may-not-be-root': const RefusedWithoutDetail(
       RefusalWithoutDetail.kindMayNotBeRoot,
     ),
@@ -337,7 +343,9 @@ void main() {
         RefusalWithoutDetail.kindMayNotBeRoot ||
         RefusalWithoutDetail.kindMayNotFollow ||
         RefusalWithoutDetail.onceKindAgain ||
-        RefusalWithoutDetail.driverVersionExpectedBody => false,
+        RefusalWithoutDetail.driverVersionExpectedBody ||
+        RefusalWithoutDetail.liveTextNotOnAnAllow ||
+        RefusalWithoutDetail.liveTextRequest => false,
       };
       expect(isTake(RefusalWithoutDetail.expired), isTrue);
     });
