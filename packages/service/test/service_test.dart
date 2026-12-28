@@ -104,11 +104,15 @@ void main() {
   /// A service on [dir] whose sender table is [table], which the user running
   /// the tests may read all of.
   Future<LogbookService> start(String table) async => LogbookService.start(
-    LogbookService.openRecord(dir)!,
+    dir,
     SenderTable.parse(bytesOf(withReader(table))),
     socket,
     readSocket: readSocket,
   );
+
+  /// Nothing in this process has the record in [dir] open: a second open
+  /// would throw.
+  void expectClosed(Directory dir) => LogbookService.openRecord(dir)!.close();
 
   /// The object of entry [n] (from 1), as text.
   String object(int n) {
@@ -166,7 +170,7 @@ void main() {
         final alice = UserId.parse(7001)!;
         final bob = UserId.parse(7002)!;
         service = await LogbookService.start(
-          LogbookService.openRecord(dir)!,
+          dir,
           SenderTable.parse(
             bytesOf('alice turn witnessed\nbob turn\nreads: alice *\n'),
             uidOf: (name) => switch (name) {
@@ -288,7 +292,7 @@ void main() {
     final accepted = Completer<void>();
     await service.close();
     service = await LogbookService.start(
-      LogbookService.openRecord(dir)!,
+      dir,
       SenderTable.parse(bytesOf('5001 turn\n')),
       socket,
       readSocket: readSocket,
@@ -863,7 +867,7 @@ void main() {
         await service.close();
         final mine = UserId.parse(myUid)!;
         service = await LogbookService.start(
-          LogbookService.openRecord(dir)!,
+          dir,
           SenderTable.parse(
             bytesOf('$me $sends\none-user: solo\n'),
             // The table's lookup only checks the user exists.
@@ -944,7 +948,7 @@ void main() {
         'suit-1': UserId.parse(5001)!,
       };
       service = await LogbookService.start(
-        LogbookService.openRecord(dir)!,
+        dir,
         SenderTable.parse(bytesOf('$me users-assigned-to-trajectory turn\n')),
         socket,
         readSocket: readSocket,
@@ -971,7 +975,7 @@ void main() {
       Future<LogbookService> startFinding(Map<String, int> uids) async {
         await service.close();
         return LogbookService.start(
-          LogbookService.openRecord(dir)!,
+          dir,
           SenderTable.parse(
             bytesOf('$me users-assigned-to-trajectory turn mission-ended\n'),
           ),
@@ -1817,7 +1821,7 @@ void main() {
     Future<void> startWith(SocketUserReader reader) async {
       await service.close();
       service = await LogbookService.start(
-        LogbookService.openRecord(dir)!,
+        dir,
         SenderTable.parse(bytesOf('5001 turn\n')),
         socket,
         readSocket: readSocket,
@@ -1934,7 +1938,7 @@ void main() {
     Future<void> startReading(String table) async {
       await service.close();
       service = await LogbookService.start(
-        LogbookService.openRecord(dir)!,
+        dir,
         SenderTable.parse(
           bytesOf(
             '${table}extends: turn - turn\n'
@@ -2467,20 +2471,17 @@ void main() {
       'unbinds its own write socket and leaves the other service be', () async {
     final otherDir = Directory.systemTemp.createTempSync('service_test_other');
     final otherSocket = File('${otherDir.path}.sock');
-    final logbook = LogbookService.openRecord(otherDir)!;
-    addTearDown(() {
-      logbook.close();
-      otherDir.deleteSync(recursive: true);
-    });
+    addTearDown(() => otherDir.deleteSync(recursive: true));
     await expectLater(
       LogbookService.start(
-        logbook,
+        otherDir,
         SenderTable.parse(bytesOf(withReader('$me turn\n'))),
         otherSocket,
         readSocket: readSocket,
       ),
       throwsStateError,
     );
+    expectClosed(otherDir);
     expect(otherSocket.existsSync(), isFalse);
     final reader = await Reader.open(readSocket, 'subscribe turn from start');
     expect(await reader.next(), startsWith('caught-up '));
@@ -2500,14 +2501,10 @@ void main() {
       if (held.existsSync()) held.deleteSync();
     });
     final otherDir = Directory.systemTemp.createTempSync('service_test_held');
-    final logbook = LogbookService.openRecord(otherDir)!;
-    addTearDown(() {
-      logbook.close();
-      otherDir.deleteSync(recursive: true);
-    });
+    addTearDown(() => otherDir.deleteSync(recursive: true));
     await expectLater(
       LogbookService.start(
-        logbook,
+        otherDir,
         SenderTable.parse(bytesOf(withReader('$me turn\n'))),
         held,
       ),
@@ -2520,17 +2517,15 @@ void main() {
       ),
     );
     expect(held.existsSync(), isTrue);
+    expectClosed(otherDir);
   });
 
   group('the read socket open to others', () {
     test('stops the service from starting, and leaves no socket', () async {
       await service.close();
-      // A service that does not start leaves its logbook to the caller.
-      final logbook = LogbookService.openRecord(dir)!;
-      addTearDown(logbook.close);
       await expectLater(
         LogbookService.start(
-          logbook,
+          dir,
           SenderTable.parse(bytesOf(withReader('$me turn\n'))),
           socket,
           readSocket: readSocket,
@@ -2547,18 +2542,21 @@ void main() {
       expect(socket.existsSync(), isFalse);
       expect(readSocket.existsSync(), isFalse);
       // Nothing was added: the check comes before the logbook is read.
-      expect((logbook.check() as Intact).count, 2);
-      logbook.close();
+      final record = LogbookService.openRecord(dir)!;
+      expect((record.check() as Intact).count, 2);
+      record.close();
       service = await start('$me turn\n');
     });
 
     test('a start that fails after binding leaves no socket', () async {
       await service.close();
-      // Closed, so reading it back fails once both sockets are bound.
-      final logbook = LogbookService.openRecord(dir)!..close();
+      // Unreadable, so reading it back fails once both sockets are bound.
+      final entries = '${dir.path}/entries';
+      Process.runSync('chmod', ['000', entries]);
+      addTearDown(() => Process.runSync('chmod', ['600', entries]));
       await expectLater(
         LogbookService.start(
-          logbook,
+          dir,
           SenderTable.parse(bytesOf(withReader('$me turn\n'))),
           socket,
           readSocket: readSocket,
@@ -2569,10 +2567,11 @@ void main() {
             return false;
           },
         ),
-        throwsA(isA<StateError>()),
+        throwsA(isA<FileSystemException>()),
       );
       expect(socket.existsSync(), isFalse);
       expect(readSocket.existsSync(), isFalse);
+      Process.runSync('chmod', ['600', entries]);
       service = await start('$me turn\n');
     });
 
@@ -2588,11 +2587,9 @@ void main() {
         });
         final write = File('${sockets.path}/w.sock');
         final read = File('${sockets.path}/r.sock');
-        final logbook = LogbookService.openRecord(dir)!;
-        addTearDown(logbook.close);
         await expectLater(
           LogbookService.start(
-            logbook,
+            dir,
             SenderTable.parse(bytesOf(withReader('$me turn\n'))),
             write,
             readSocket: read,
@@ -2616,10 +2613,10 @@ void main() {
           );
         }
         Process.runSync('chmod', ['700', sockets.path]);
-        logbook.close();
+        expectClosed(dir);
         // The next start replaces the files nothing listens on.
         final again = await LogbookService.start(
-          LogbookService.openRecord(dir)!,
+          dir,
           SenderTable.parse(bytesOf(withReader('$me turn\n'))),
           write,
           readSocket: read,
@@ -2632,11 +2629,9 @@ void main() {
 
     test('a mode check that throws leaves no socket', () async {
       await service.close();
-      final logbook = LogbookService.openRecord(dir)!;
-      addTearDown(logbook.close);
       await expectLater(
         LogbookService.start(
-          logbook,
+          dir,
           SenderTable.parse(bytesOf(withReader('$me turn\n'))),
           socket,
           readSocket: readSocket,
@@ -2647,7 +2642,7 @@ void main() {
       );
       expect(socket.existsSync(), isFalse);
       expect(readSocket.existsSync(), isFalse);
-      logbook.close();
+      expectClosed(dir);
       service = await start('$me turn\n');
     });
 
@@ -2970,7 +2965,7 @@ void main() {
     Future<void> restart() async {
       await service.close();
       service = await LogbookService.start(
-        LogbookService.openRecord(dir)!,
+        dir,
         SenderTable.parse(bytesOf(table)),
         socket,
         uidOf: (name) => UserId.parse(int.parse(name)),
@@ -3419,7 +3414,7 @@ void main() {
     Future<void> startWith(String table) async {
       await service.close();
       service = await LogbookService.start(
-        LogbookService.openRecord(dir)!,
+        dir,
         SenderTable.parse(bytesOf(table)),
         socket,
         readSocket: readSocket,

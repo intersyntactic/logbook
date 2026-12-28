@@ -37,9 +37,9 @@ calls the library, not the compiler. Approving a hash says the code in those
 (`run_service.dart`); `bin/service.dart` is one line that calls it and
 exits, so check that line by eye.
 
-The service opens its record with `LogbookService.openRecord`, and
-`LogbookService.start` writes no other: a record opened any other way names
-other code, so `start` refuses it. Run from source, the hash is computed
+`LogbookService.start` takes the record's folder and opens it itself, with
+`LogbookService.openRecord`, so every entry it adds names this code. Run
+from source, the hash is computed
 from the source when the record opens; a compiled build is given it when it
 is compiled, and does not open without it:
 
@@ -531,7 +531,7 @@ and no process can choose its own. So a test that writes past a
 which never writes, can be any number:
 
     final uids = {'loop-1': UserId.parse(myUid)!, 'suit-1': UserId.parse(5001)!};
-    LogbookService.start(logbook, table, socket, uidOf: (user) => uids[user]);
+    LogbookService.start(dir, table, socket, uidOf: (user) => uids[user]);
 
 Who is on the other end of the socket is read by
 [`is_unix_socket_user_check`](https://pub.dev/packages/is_unix_socket_user_check)'s
