@@ -20,7 +20,7 @@ void main() {
 
   Future<void> startWith(String table) async {
     service = await LogbookService.start(
-      LogbookService.openRecord(dir)!,
+      dir,
       SenderTable.parse(utf8.encode(table)),
       File('${dir.path}.sock'),
       readSocket: File('${dir.path}.read.sock'),

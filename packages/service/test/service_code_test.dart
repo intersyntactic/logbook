@@ -1,8 +1,6 @@
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 
-import 'package:is_append_only_record/is_append_only_record.dart';
 import 'package:is_logbook_service/is_logbook_service.dart';
 import 'package:test/test.dart';
 
@@ -67,24 +65,6 @@ void main() {
     expect(record.codeHash, LogbookService.measuredCode());
   });
 
-  test('start refuses a record it did not open, which names other code', () {
-    final other = AppendOnlyRecord.open(
-      dir,
-      writersFolders: const [],
-      define: 'other.code',
-      built: '',
-    )!;
-    addTearDown(other.close);
-    expect(
-      LogbookService.start(
-        other,
-        SenderTable.parse(Uint8List(0)),
-        File('${dir.path}.sock'),
-      ),
-      throwsArgumentError,
-    );
-  });
-
   test('code_hash prints the code hash as the define', () {
     final r = Process.runSync('dart', ['run', 'is_logbook_service:code_hash']);
     expect(r.exitCode, 0, reason: r.stderr as String);
@@ -123,8 +103,11 @@ void main() {
       );
     }, timeout: const Timeout(Duration(minutes: 2)));
 
-    test('without it, does not open', () {
-      expect(runCompiled([], 'without'), 'null');
+    test('without it, does not open, and the service does not start', () {
+      expect(
+        runCompiled([], 'without'),
+        'null\nBad state: the logbook cannot name its own code; see the README',
+      );
     }, timeout: const Timeout(Duration(minutes: 2)));
   });
 }

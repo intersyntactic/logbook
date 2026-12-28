@@ -16,8 +16,6 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:is_append_only_record/is_append_only_record.dart';
-
 import 'is_logbook_service.dart';
 
 /// The exit code when the service cannot start as configured.
@@ -88,36 +86,27 @@ Future<int> _run(
   } on Exception catch (e) {
     return fail('$senders: $e');
   }
-  final AppendOnlyRecord? logbook;
-  try {
-    logbook = LogbookService.openRecord(Directory(dir));
-  } on Object catch (e) {
-    // A missing folder, one claimed by this process, or a system the
-    // logbook cannot write out on: each said in one line.
-    return fail('$dir: $e');
-  }
-  if (logbook == null) {
-    return fail('the logbook cannot name its own code; see the README');
-  }
   final LogbookService service;
   try {
     service = await LogbookService.start(
-      logbook,
+      Directory(dir),
       table,
       File(socket),
       readSocket: readSocket == null ? null : File(readSocket),
     );
   } on Object catch (e) {
-    logbook.close();
+    // A folder that is missing or already open, or a socket it may not
+    // bind, among others: each said in one line.
     return fail('$e');
   }
   out.writeln(
     'writing $dir, listening on $socket'
     '${readSocket == null ? '' : ', readers on $readSocket'}',
   );
-  final approved = logbook.approved().contains(logbook.codeHash);
+  final record = service.record;
+  final approved = record.approved().contains(record.codeHash);
   out.writeln(
-    'code ${logbook.codeHash} ${approved ? 'approved' : 'NOT approved'}',
+    'code ${record.codeHash} ${approved ? 'approved' : 'NOT approved'}',
   );
   await stop;
   await service.close();
