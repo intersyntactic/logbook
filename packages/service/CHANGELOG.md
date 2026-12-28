@@ -28,10 +28,12 @@ intact.
   `RecordCheck` (`NoRecord`), in is_append_only_record, which has its own
   `RecordEntry` and `EntryHash`. Import `package:is_logbook_service/is_logbook_service.dart`
   for the service (it was `service.dart`) and `run_service.dart` as before.
-- **Open the record with `LogbookService.openRecord(dir)`**, not
-  `Logbook.open(dir)`. `LogbookService.start` refuses a record opened any
-  other way (`ArgumentError`), since its entries would name other code.
-  `LogbookService.record` is what `LogbookService.logbook` was.
+- **`LogbookService.start` takes the record's folder** and opens the record
+  itself: replace `start(Logbook.open(dir)!, …)` with `start(dir, …)`. It
+  throws where `Logbook.open` threw or gave null, and a start that throws
+  leaves the record closed, so a caller has nothing to close.
+  `LogbookService.record` is what `LogbookService.logbook` was. To open the
+  record without a service, use `LogbookService.openRecord(dir)`.
 - The code hash covers `is_append_only_record` as well, so it changes with
   this release. A compiled build is given it in
   `-Dis_logbook_service.code=<hash>`, printed by
