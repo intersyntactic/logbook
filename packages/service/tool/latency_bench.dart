@@ -20,7 +20,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:is_logbook/run_service.dart';
+import 'package:is_logbook_service/run_service.dart';
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart' show Kind;
 

@@ -1,36 +1,36 @@
-/// A logbook: an add-only record of bytes. Each entry is chained to the
+/// An append-only record of bytes. Each entry is chained to the
 /// entry before it and names the bytes and the hash of the code that wrote
 /// it. It keeps two things in one directory and only ever adds to them.
 ///
 /// OBJECTS, `objects/<2>/<62>`: bytes named by their sha256 ([ObjectId]),
 /// kept whole, written when that name is absent or no longer holds them, and
 /// checked against it whenever they are read. The same bytes are the same
-/// object whichever logbook wrote them, so two logbooks merge by copying
+/// object whichever record wrote them, so two records merge by copying
 /// each other's objects in, and an object missing or damaged here is
-/// restored by copying its file in from another copy of the logbook.
+/// restored by copying its file in from another copy of the record.
 ///
-/// THE ENTRIES, `entries`: one for each [Logbook.add], even of bytes already
+/// THE ENTRIES, `entries`: one for each [AppendOnlyRecord.add], even of bytes already
 /// kept, each added only once its object is kept and on disk. An entry says nothing of what the
 /// bytes are; that is for whoever adds them to write into them. An entry is
-/// three names, 96 bytes ([LogbookEntry]): the entry before it, the code
-/// that wrote it ([Logbook.codeHash]) and the object. An entry that is
+/// three names, 96 bytes ([RecordEntry]): the entry before it, the code
+/// that wrote it ([AppendOnlyRecord.codeHash]) and the object. An entry that is
 /// changed or removed breaks the chain at the entry after it, and an entry
 /// whose object
-/// is not here is named too ([Logbook.check]). The chain is a checksum
+/// is not here is named too ([AppendOnlyRecord.check]). The chain is a checksum
 /// against damage and drift, not proof against someone set on editing it:
-/// entries cut from the end leave a shorter logbook that still chains, and
+/// entries cut from the end leave a shorter record that still chains, and
 /// sha256 has no secret, so whoever can write the file can recompute it.
 /// Whatever can write this directory, this package's code or `approved` can
-/// change what the logbook says, and the chain cannot tell. A logbook whose
-/// code is reloaded in place keeps the [Logbook.codeHash] it opened with.
+/// change what the record says, and the chain cannot tell. A record whose
+/// code is reloaded in place keeps the [AppendOnlyRecord.codeHash] it opened with.
 ///
-/// ONE WRITER: [Logbook.open] claims the directory for its process by
-/// creating `writer.<pid>` there only if it is absent, so no second logbook
-/// in the same process, in any isolate, can open it until [Logbook.close].
+/// ONE WRITER: [AppendOnlyRecord.open] claims the directory for its process by
+/// creating `writer.<pid>` there only if it is absent, so no second record
+/// in the same process, in any isolate, can open it until [AppendOnlyRecord.close].
 /// It holds a lock on that file while open, so a claim left by a process
 /// that ended without closing, which no lock holds, is deleted when a
-/// logbook in another process next opens the directory.
-/// Nor can a logbook be sent to another isolate: sending copies it, and the
+/// record in another process next opens the directory.
+/// Nor can a record be sent to another isolate: sending copies it, and the
 /// copy would write with no claim of its own. Dart has no append that cannot
 /// overwrite, and two writers in one process would write over each other's
 /// entries. Processes take turns at each entry
@@ -40,50 +40,49 @@
 /// process read them.
 ///
 /// THE CODE HASH is the [FileSetId] of the `lib/` files of this package and
-/// of the `checked_json`, `is_content_id`, `is_driver_version_check`,
-/// `is_logbook_vocabulary` and `is_unix_socket_user_check` it runs with, each path under its
+/// of `is_content_id`, which makes every name the record writes, together
+/// with the folders the program writing through it names as its own
+/// ([AppendOnlyRecord.open]'s `writersFolders`), each path under its
 /// package's name: the sha256 of what `shasum -a 256` prints for them, so
 /// the person can compute it without running this code (the README's
-/// "Checking it" gives the command). `checked_json` is in it because it
-/// reads the JSON bodies that say who may write to a trajectory and which
-/// trajectories and missions have closed, `is_content_id` because it
-/// makes every name the logbook writes, `is_logbook_vocabulary` because it lays
-/// out every entry's bytes, and `is_unix_socket_user_check` and
-/// `is_driver_version_check` because they decide who the service lets
-/// write: the user, and for a driver's user its unit, version and take. A
-/// new version of any of them changes the hash, so the person sees it,
-/// whichever version an app resolves.
+/// "Checking it" gives the command). The record's own folders are always
+/// in it, so no writer can leave them out; whatever else decides the bytes
+/// a program adds belongs in its folders. A new version of any of them
+/// changes the hash, so the person sees it, whichever version a program
+/// resolves.
 ///
 /// A compiled build has no `lib/` of its own to hash, and never hashes one
-/// it finds on disk, so it is given the hash when it is compiled, by `dart run is_logbook:code_hash`, from the source the
-/// compiler reads (the README gives the build line). The binary cannot prove that hash is its own: whoever builds it chooses
-/// what goes in, as whoever edits `lib/` chooses what [Logbook.ownHash]
-/// returns. What it rules out is the mistake: a build without it does not
-/// open, and a run from source refuses a hash that is not its code.
+/// it finds on disk, so it is given the hash when it is compiled, in a
+/// define the writing program names, from the source the compiler reads
+/// ([AppendOnlyRecord.measuredCode] gives it). The binary cannot prove that
+/// hash is its own: whoever builds it chooses what goes in, as whoever edits
+/// `lib/` chooses what [AppendOnlyRecord.measuredCode] returns. What it rules
+/// out is the mistake: a build without it does not open, and a run from
+/// source refuses a hash that is not its code.
 ///
 /// The hashes they approve go in the `approved` file beside the entries, and
 /// whether an entry came from code they checked is read from it whenever
-/// the logbook is read ([Logbook.approved]), never written into the entry.
-/// The logbook reads that file and never writes it.
+/// the record is read ([AppendOnlyRecord.approved]), never written into the
+/// entry. The record reads that file and never writes it.
 ///
 /// It imports `dart:convert`, `dart:io`, `dart:typed_data`, this package's
 /// `src/sync_to_disk.dart`, which writes a file or folder out to disk through
 /// the C library (`dart:ffi`: `fsync` on Linux, `F_FULLFSYNC` on macOS)
 /// and is exported ([syncToDisk]) for programs that write their own files
-/// out the same way,
-/// this package's `code_hash.dart`, which works out a code hash for any program
-/// ([codeHash], [CodeFolder]) and is exported for programs that name their
-/// own code the same way, and `is_logbook_vocabulary`, which holds the entry's bytes ([LogbookEntry],
-/// [EntryHash]) and re-exports `is_content_id`, which holds the sha256 every
-/// name is made with, [ObjectId] and [FileSetId]. An import added here
-/// changes the hash like any other edit, so the person sees it.
+/// out the same way, this package's `code_hash.dart`, which works out a code
+/// hash for any program ([codeHash], [CodeFolder]) and is exported for
+/// programs that name their own code the same way, this package's
+/// `src/entry.dart`, which holds the entry's bytes ([RecordEntry],
+/// [EntryHash]), and `is_content_id`, which holds the sha256 every name is
+/// made with, [ObjectId] and [FileSetId]. An import added here changes the
+/// hash like any other edit, so the person sees it.
 ///
-/// Everything is synchronous: when [Logbook.add] returns, its bytes, the
-/// folder naming them and its entry have been written out to disk, in that
-/// order, so they outlast this process crashing and a power cut, and one
-/// write must not interleave with another. Opening writes out every folder
-/// an add files into; the logbook's folder itself must already be there.
-/// [Logbook.check] reports what was lost all the same.
+/// Everything is synchronous: when [AppendOnlyRecord.add] returns, its
+/// bytes, the folder naming them and its entry have been written out to
+/// disk, in that order, so they outlast this process crashing and a power
+/// cut, and one write must not interleave with another. Opening writes out
+/// every folder an add files into; the record's folder itself must already
+/// be there. [AppendOnlyRecord.check] reports what was lost all the same.
 library;
 
 import 'dart:convert';
@@ -91,30 +90,31 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:is_content_id/is_content_id.dart';
-import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart';
 
 import 'code_hash.dart' as code_hash;
 import 'code_hash.dart' show CodeFolder, measuredCodeHash;
+import 'src/entry.dart';
 import 'src/sync_to_disk.dart';
 
 export 'code_hash.dart';
+export 'src/entry.dart';
 export 'src/sync_to_disk.dart' show syncToDisk;
 
-/// What [Logbook.check] found.
-sealed class LogbookCheck {
-  const LogbookCheck();
+/// What [AppendOnlyRecord.check] found.
+sealed class RecordCheck {
+  const RecordCheck();
 }
 
-/// There is no logbook: nothing was written here, or it was removed.
-final class NoLogbook extends LogbookCheck {
-  const NoLogbook();
+/// There is no record: nothing was written here, or it was removed.
+final class NoRecord extends RecordCheck {
+  const NoRecord();
 }
 
 /// Every one of [count] entries names the entry before it, and an object
 /// that is here. [head] is the last entry's hash ([EntryHash.origin] when
-/// there are none). Entries cut from the end leave a logbook that is still
+/// there are none). Entries cut from the end leave a record that is still
 /// intact.
-final class Intact extends LogbookCheck {
+final class Intact extends RecordCheck {
   const Intact(this.count, this.head);
   final int count;
   final EntryHash head;
@@ -123,12 +123,11 @@ final class Intact extends LogbookCheck {
 /// The [entries], numbered from 1, that do not name the entry before them:
 /// all of them, since checking goes on past a break, each entry against the
 /// bytes before it as they are. [torn] counts the bytes after the last whole
-/// entry, left by a write a crash cut short, which the next [Logbook.add]
+/// entry, left by a write a crash cut short, which the next [AppendOnlyRecord.add]
 /// cuts off. [missing] numbers the entries whose object is not in
-/// `objects/`: an object removed since, or a power cut in a logbook written
-/// before 0.8.0, which added entries before their objects. Copying the
-/// object's file in from another copy of the logbook restores it.
-final class Broken extends LogbookCheck {
+/// `objects/`: an object removed since. Copying the object's file in from
+/// another copy of the record restores it.
+final class Broken extends RecordCheck {
   const Broken(this.entries, this.torn, this.missing);
   final List<int> entries;
   final int torn;
@@ -136,9 +135,9 @@ final class Broken extends LogbookCheck {
 }
 
 /// Stored bytes that no longer hash to their name: torn, edited or damaged.
-/// [Logbook.get] throws it; the next [Logbook.add] of the bytes the name
+/// [AppendOnlyRecord.get] throws it; the next [AppendOnlyRecord.add] of the bytes the name
 /// stands for writes them back, as does copying the object's file in from
-/// another copy of the logbook.
+/// another copy of the record.
 final class CorruptObject implements Exception {
   const CorruptObject(this.id);
   final ObjectId id;
@@ -147,24 +146,9 @@ final class CorruptObject implements Exception {
   String toString() => 'CorruptObject: ${id.hex} does not hash to its name';
 }
 
-/// No longer thrown. [Logbook.add] keeps the bytes before it adds their
-/// entry, so an add that cannot keep them adds nothing and throws the
-/// [FileSystemException] itself.
-@Deprecated('Logbook.add no longer throws it: it keeps the bytes first')
-final class ObjectNotKept extends FileSystemException {
-  ObjectNotKept(this.id, FileSystemException cause)
-    : super(
-        'the entry for ${id.hex} is in, but its object was not kept: '
-        '${cause.message}',
-        cause.path,
-        cause.osError,
-      );
-  final ObjectId id;
-}
-
 @pragma('vm:isolate-unsendable')
-final class Logbook {
-  Logbook._(
+final class AppendOnlyRecord {
+  AppendOnlyRecord._(
     this.dir,
     this.codeHash,
     this._writer,
@@ -172,35 +156,30 @@ final class Logbook {
     this._syncToDisk,
   );
 
-  /// Holds `objects/`, `entries`, `approved`, `lock` and, while a logbook has
+  /// Holds `objects/`, `entries`, `approved`, `lock` and, while a record has
   /// it open, `writer.<pid>`.
   final Directory dir;
 
-  /// The hash of this package's code: computed from its source when the
-  /// logbook opened, or, in a compiled build, the one it was given
-  /// ([builtDefine]). Every entry it adds names it.
+  /// The hash of this package's code and the writing program's: computed
+  /// from their source when the record opened, or, in a compiled build, the
+  /// one it was given. Every entry it adds names it.
   final FileSetId codeHash;
 
-  /// The name of the define that gives a compiled build its code hash,
-  /// which `dart run is_logbook:code_hash` prints in full.
-  static const builtDefine = 'is_logbook.code';
-
-  static const _built = String.fromEnvironment(builtDefine);
-
-  /// The folders this package's code hash covers.
+  /// The folders every code hash covers, whichever program writes: this
+  /// package's `lib/` and `is_content_id`'s.
   static final _ownFolders = [
-    for (final package in const [
-      'checked_json',
-      'is_content_id',
-      'is_driver_version_check',
-      'is_logbook',
-      'is_logbook_vocabulary',
-      'is_unix_socket_user_check',
-    ])
-      CodeFolder.lib(package),
+    CodeFolder.lib('is_append_only_record'),
+    CodeFolder.lib('is_content_id'),
   ];
 
-  /// This logbook's claim on [dir], deleted by [close], and the lock on it
+  /// The folders a code hash covers for a program naming [writersFolders]
+  /// as its own: this package's, then the program's.
+  static List<CodeFolder> _foldersWith(List<CodeFolder> writersFolders) => [
+    ..._ownFolders,
+    ...writersFolders,
+  ];
+
+  /// This record's claim on [dir], deleted by [close], and the lock on it
   /// that tells this process is alive.
   final File _writer;
   final RandomAccessFile _claim;
@@ -209,29 +188,39 @@ final class Logbook {
   /// Writes a file or a folder out to disk ([syncToDisk] by default).
   final void Function(FileSystemEntity entity) _syncToDisk;
 
-  /// A logbook writing into [dir], which it claims for this process until
+  /// A record writing into [dir], which it claims for this process until
   /// [close] (see the library comment). [dir] must already be there: opening
   /// throws a [FileSystemException] when it is not, and never makes it.
   /// Throws a [StateError] when [dir] is already claimed by this process; any other failure to claim it, such as
-  /// a folder it cannot write, throws as itself. Null when this package
-  /// cannot name its own code the way the library comment does: from its
-  /// source ([ownHash]), or in a compiled build from [builtDefine]. Every
-  /// entry names the code that wrote it, and a logbook that cannot name its
-  /// code writes none. Throws a [StateError] when [builtDefine] is not a
-  /// code hash, or, run from source, is not this code's. A relative [dir] is
-  /// resolved when it opens, so the logbook stays where it is when the
-  /// working directory moves. [syncToDisk] writes a file or a folder out to
-  /// disk ([syncToDisk] from this package by default): opening writes out
-  /// every folder [add] files into, and [add] writes out what it keeps
-  /// before the entry naming it, and the entry before it returns.
-  static Logbook? open(
+  /// a folder it cannot write, throws as itself.
+  ///
+  /// Every entry names the code that wrote it: this package's and
+  /// `is_content_id`'s `lib/`, and [writersFolders], the folders of the
+  /// program writing through it that decide the bytes it adds. [define] is
+  /// the name of the define a compiled build of that program is given the
+  /// hash in, and [built] its value, read by the program as
+  /// `const String.fromEnvironment(define)`, since only the program being
+  /// compiled can read its defines. Null when the code cannot be named that
+  /// way ([codeHash]): a record that cannot name its code writes none.
+  /// Throws a [StateError] when [built] is not a code hash, or, run from
+  /// source, is not this code's.
+  ///
+  /// A relative [dir] is resolved when it opens, so the record stays where
+  /// it is when the working directory moves. [syncToDisk] writes a file or a
+  /// folder out to disk ([syncToDisk] from this package by default): opening
+  /// writes out every folder [add] files into, and [add] writes out what it
+  /// keeps before the entry naming it, and the entry before it returns.
+  static AppendOnlyRecord? open(
     Directory dir, {
+    required List<CodeFolder> writersFolders,
+    required String define,
+    required String built,
     void Function(FileSystemEntity entity) syncToDisk = syncToDisk,
   }) {
     final codeHash = code_hash.codeHash(
-      folders: _ownFolders,
-      define: builtDefine,
-      built: _built,
+      folders: _foldersWith(writersFolders),
+      define: define,
+      built: built,
     );
     if (codeHash == null) return null;
     dir = dir.absolute;
@@ -243,7 +232,7 @@ final class Logbook {
         writer.createSync(exclusive: true);
       } on PathExistsException {
         throw StateError(
-          '${dir.path} is already open in this process. If no logbook here '
+          '${dir.path} is already open in this process. If no record here '
           'has it open, a crashed process with the same id left '
           '${writer.path}; delete it.',
         );
@@ -251,7 +240,7 @@ final class Logbook {
       final claim = writer.openSync(mode: FileMode.append);
       claim.lockSync(FileLock.blockingExclusive);
       if (writer.existsSync()) {
-        return Logbook._(dir, codeHash, writer, claim, syncToDisk);
+        return AppendOnlyRecord._(dir, codeHash, writer, claim, syncToDisk);
       }
       // Another process's [_sweep] took it, unlocked, for a dead process's
       // and deleted it before this lock: claim it again.
@@ -264,15 +253,15 @@ final class Logbook {
   /// open, whether this open made what is in them or an earlier process
   /// did: an [add] files into folders already on disk and never makes one.
   /// [dir] itself must already be there, made and written out by whoever
-  /// set up the logbook, since only the folder holding it can say its name
-  /// and that folder is not the logbook's to open.
+  /// set up the record, since only the folder holding it can say its name
+  /// and that folder is not the record's to open.
   static void _makeFolders(
     Directory dir,
     void Function(FileSystemEntity entity) syncToDisk,
   ) {
     if (!dir.existsSync()) {
       throw FileSystemException(
-        'a logbook opens in a folder that is already there; make it, and '
+        'a record opens in a folder that is already there; make it, and '
         'write its parent out to disk, before opening it',
         dir.path,
       );
@@ -318,8 +307,8 @@ final class Logbook {
 
   static final _claimName = RegExp(r'^writer\.\d+$');
 
-  /// Gives up this logbook's claim on [dir], so another logbook in this
-  /// process can open it. This logbook writes nothing after.
+  /// Gives up this record's claim on [dir], so another record in this
+  /// process can open it. This record writes nothing after.
   void close() {
     if (!_open) return;
     _open = false;
@@ -331,18 +320,18 @@ final class Logbook {
     _claim.closeSync();
   }
 
-  /// The hash of this package's `lib/`, `checked_json`'s, `is_content_id`'s,
-  /// `is_driver_version_check`'s, `is_logbook_vocabulary`'s and
-  /// `is_unix_socket_user_check`'s, as the library
-  /// comment computes it, from the source on disk now
-  /// ([measuredCodeHash], which says when it is null).
-  static FileSetId? ownHash() => measuredCodeHash(_ownFolders);
+  /// The code hash [open] names for a program naming [writersFolders] as its
+  /// own, as the library comment computes it, from the source on disk now
+  /// ([measuredCodeHash], which says when it is null). A program's
+  /// `code_hash` command prints it as the define its compiled build needs.
+  static FileSetId? measuredCode(List<CodeFolder> writersFolders) =>
+      measuredCodeHash(_foldersWith(writersFolders));
 
   /// The code hashes the person has approved: the first word of each line
   /// of `approved`, so the line `shasum` prints (`<hash>  -`) goes in as it
   /// is, and the rest of a line is theirs, in whatever bytes. Read each time
   /// it is asked: an entry came from code they checked when its
-  /// [LogbookEntry.code] is here.
+  /// [RecordEntry.code] is here.
   Set<FileSetId> approved() {
     final file = File('${dir.path}/approved');
     if (!file.existsSync()) return const {};
@@ -369,7 +358,7 @@ final class Logbook {
   /// an entry written but not written out to disk is taken back off, and
   /// the shorter `entries` written out, before the exception leaves, so
   /// adding again records the bytes once. A take-back that fails too closes
-  /// this logbook and throws a [StateError]: it adds nothing more, so
+  /// this record and throws a [StateError]: it adds nothing more, so
   /// nothing goes on to read that entry as in, and opening it again writes
   /// `entries` out before anything else. Only that, or a process killed
   /// between writing an entry and taking it back, leaves one in that no add
@@ -386,14 +375,14 @@ final class Logbook {
   /// names them, so no one can keep bytes here through it that no entry
   /// names.
   bool keep(Uint8List bytes) {
-    if (!_open) throw StateError('this logbook is closed');
+    if (!_open) throw StateError('this record is closed');
     final id = ObjectId.of(bytes);
     final file = File('${dir.path}/entries');
     if (!file.existsSync()) return false;
     final raw = file.readAsBytesSync();
-    for (var at = 0; at + LogbookEntry.length <= raw.length;) {
-      final entry = Uint8List.sublistView(raw, at, at += LogbookEntry.length);
-      if (LogbookEntry.parse(entry)?.object == id) {
+    for (var at = 0; at + RecordEntry.length <= raw.length;) {
+      final entry = Uint8List.sublistView(raw, at, at += RecordEntry.length);
+      if (RecordEntry.parse(entry)?.object == id) {
         _keep(id, bytes);
         return true;
       }
@@ -402,7 +391,7 @@ final class Logbook {
   }
 
   ({ObjectId object, EntryHash entry}) _add(Uint8List bytes) {
-    if (!_open) throw StateError('this logbook is closed');
+    if (!_open) throw StateError('this record is closed');
     final id = ObjectId.of(bytes);
     // Kept, and on disk, before the entry naming it: an add that fails or
     // is cut off leaves at most an object no entry names, never an entry
@@ -412,11 +401,11 @@ final class Logbook {
   }
 
   /// Writes [bytes] as [id] when that name is absent or no longer holds them.
-  /// The temporary file is named for this process, which no other logbook
+  /// The temporary file is named for this process, which no other record
   /// shares. Then writes the object's folder out to disk, whether or not it
   /// wrote the bytes: an object found here may be one an add left before it
   /// was cut off, renamed in but not yet on disk. The folder itself was
-  /// made, and written out, when the logbook opened.
+  /// made, and written out, when the record opened.
   void _keep(ObjectId id, Uint8List bytes) {
     final file = _object(id);
     if (file.existsSync() && ObjectId.of(file.readAsBytesSync()) == id) {
@@ -467,7 +456,7 @@ final class Logbook {
         // Before the first entry, the folder naming `entries` is written out,
         // whichever add created the file: a failure there adds nothing.
         if (previous == EntryHash.origin) _syncToDisk(dir);
-        final entry = LogbookEntry(previous, codeHash, object).encode();
+        final entry = RecordEntry(previous, codeHash, object).encode();
         final length = f.lengthSync();
         f.setPositionSync(length);
         try {
@@ -487,13 +476,13 @@ final class Logbook {
               ..flushSync();
             _syncToDisk(File('${dir.path}/entries'));
           } on Object catch (e) {
-            // An entry neither on disk nor taken back: this logbook is
+            // An entry neither on disk nor taken back: this record is
             // closed and writes no more, so nothing goes on to read it as in.
             // Opening it again writes `entries` out before anything else.
             close();
             throw StateError(
               'an entry could not be written out ($e) nor taken back; '
-              'open the logbook again',
+              'open the record again',
             );
           }
           rethrow;
@@ -513,36 +502,32 @@ final class Logbook {
   /// Only a crash leaves one, since writers take turns through `lock`.
   EntryHash _lastEntry(RandomAccessFile f) {
     var length = f.lengthSync();
-    final torn = length % LogbookEntry.length;
+    final torn = length % RecordEntry.length;
     if (torn != 0) {
       length -= torn;
       f.truncateSync(length);
     }
     if (length == 0) return EntryHash.origin;
-    f.setPositionSync(length - LogbookEntry.length);
-    return EntryHash.of(f.readSync(LogbookEntry.length));
+    f.setPositionSync(length - RecordEntry.length);
+    return EntryHash.of(f.readSync(RecordEntry.length));
   }
 
   /// Every entry checked against the one before it, and for whether the
   /// object it names is here. Not whether that object still holds its bytes:
   /// that reads every byte ever added, and [get] checks it on each read.
-  LogbookCheck check() {
+  RecordCheck check() {
     final file = File('${dir.path}/entries');
-    if (!file.existsSync()) return const NoLogbook();
+    if (!file.existsSync()) return const NoRecord();
     final bytes = file.readAsBytesSync();
     final broken = <int>[];
     final missing = <int>[];
     final here = <ObjectId, bool>{};
     var previous = EntryHash.origin;
     var at = 0;
-    for (
-      ;
-      at + LogbookEntry.length <= bytes.length;
-      at += LogbookEntry.length
-    ) {
-      final n = at ~/ LogbookEntry.length + 1;
-      final raw = Uint8List.sublistView(bytes, at, at + LogbookEntry.length);
-      final entry = LogbookEntry.parse(raw)!;
+    for (; at + RecordEntry.length <= bytes.length; at += RecordEntry.length) {
+      final n = at ~/ RecordEntry.length + 1;
+      final raw = Uint8List.sublistView(bytes, at, at + RecordEntry.length);
+      final entry = RecordEntry.parse(raw)!;
       if (entry.previous != previous) broken.add(n);
       if (!here.putIfAbsent(
         entry.object,
@@ -554,7 +539,7 @@ final class Logbook {
     }
     final torn = bytes.length - at;
     return broken.isEmpty && torn == 0 && missing.isEmpty
-        ? Intact(at ~/ LogbookEntry.length, previous)
+        ? Intact(at ~/ RecordEntry.length, previous)
         : Broken(broken, torn, missing);
   }
 }

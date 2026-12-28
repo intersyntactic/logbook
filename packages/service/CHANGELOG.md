@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.18.0
+
+Breaking: is_logbook is now **is_logbook_service**, and the record it
+writes is a package of its own,
+[is_append_only_record](https://pub.dev/packages/is_append_only_record).
+The bytes on disk are unchanged: a logbook 0.17.4 wrote opens and checks
+intact.
+
+- `Logbook` and `LogbookCheck` (`NoLogbook`) are `AppendOnlyRecord` and
+  `RecordCheck` (`NoRecord`), in is_append_only_record, which has its own
+  `RecordEntry` and `EntryHash`. is_logbook_vocabulary still holds
+  `LogbookEntry` and its `EntryHash` until its next release; the service
+  hides them and uses the record's. Import `package:is_logbook_service/is_logbook_service.dart`
+  for the service (it was `service.dart`) and `run_service.dart` as before.
+- **`LogbookService.start` takes the record's folder** and opens the record
+  itself: replace `start(Logbook.open(dir)!, …)` with `start(dir, …)`. It
+  throws where `Logbook.open` threw or gave null, and a start that throws
+  leaves the record closed, so a caller has nothing to close.
+  `LogbookService.record` is what `LogbookService.logbook` was. To open the
+  record without a service, use `LogbookService.openRecord(dir)`.
+- The code hash covers `is_append_only_record` as well, so it changes with
+  this release. A compiled build is given it in
+  `-Dis_logbook_service.code=<hash>`, printed by
+  `dart run is_logbook_service:code_hash`; `-Dis_logbook.code` is no longer
+  read.
+- Messages to stderr start `is_logbook_service:`.
+- `ObjectNotKept`, deprecated since 0.8.0, is gone.
+
 ## 0.17.4
 
 - **A hole that may have closed a trajectory now holds what could follow

@@ -16,6 +16,19 @@ on:
   workflow_dispatch:
 
 jobs:
+  append_only_record:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/append_only_record
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dart-lang/setup-dart@v1
+      - run: dart pub get
+      - run: dart analyze --fatal-infos
+      - run: dart test
+      - run: dart pub publish --dry-run
+
   service:
     runs-on: ubuntu-latest
     defaults:

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.1
+
+- The client checks an entry's 96 bytes itself (their length,
+  and that the last 32 name its object), so a program reading through the
+  service still depends on nothing that opens the record.
+
 ## 0.16.0
 
 - **Breaking: on is_logbook_vocabulary ^0.11.0**, where

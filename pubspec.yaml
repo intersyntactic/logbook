@@ -5,9 +5,11 @@ environment:
   sdk: ^3.13.0
 
 workspace:
+  - packages/append_only_record
   - packages/service
   - packages/client
   - packages/vocabulary
 
 dev_dependencies:
   lints: ^6.1.0
+

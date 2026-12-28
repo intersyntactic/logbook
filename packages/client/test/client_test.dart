@@ -3,13 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:is_append_only_record/is_append_only_record.dart'
+    show EntryHash, RecordEntry;
 import 'package:is_content_id/is_content_id.dart' show FileSetId, ObjectId;
 import 'package:is_logbook_client/is_logbook_client.dart';
 import 'package:is_logbook_vocabulary/is_logbook_vocabulary.dart'
     show
-        EntryHash,
         Kind,
-        LogbookEntry,
         RefusalWithoutDetail,
         RefusedDecidedAgain,
         RefusedKindForUser,
@@ -432,7 +432,7 @@ void main() {
 
     test('answers bytes recorded without a header as their own', () async {
       final x = ObjectId.of(bytesOf('x'));
-      final link = LogbookEntry(
+      final link = RecordEntry(
         EntryHash.origin,
         FileSetId.fromDigest(Uint8List(32))!,
         x,

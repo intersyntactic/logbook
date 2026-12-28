@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:is_content_id/is_content_id.dart';
-import 'package:is_logbook/is_logbook.dart';
-import 'package:is_logbook/run_service.dart';
+import 'package:is_logbook_service/is_logbook_service.dart';
+import 'package:is_logbook_service/run_service.dart';
 import 'package:test/test.dart';
 
 /// Runs `bin/service.dart` on [dir] until it has printed its two start
@@ -38,7 +38,7 @@ void main() {
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('service_start_test');
-    final logbook = Logbook.open(dir)!;
+    final logbook = LogbookService.openRecord(dir)!;
     hash = logbook.codeHash;
     logbook.close();
   });
@@ -77,7 +77,7 @@ void main() {
         );
         await (out.close(), err.close()).wait;
         expect(code, cannotStart);
-        expect(await said, 'is_logbook service: LOGBOOK_DIR is not set\n');
+        expect(await said, 'is_logbook_service: LOGBOOK_DIR is not set\n');
         expect(await written, isEmpty);
       },
     );

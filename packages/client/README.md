@@ -1,13 +1,13 @@
 # is_logbook_client
 
-The one client for an [is_logbook](https://pub.dev/packages/is_logbook)
-service: a writer for its write socket and a reader for its read socket. It
+The one client for an
+[is_logbook_service](https://pub.dev/packages/is_logbook_service) service: a writer for its write socket and a reader for its read socket. It
 replaces the copies of the socket protocol that each program used to carry.
 
 It depends on [is_logbook_vocabulary](https://pub.dev/packages/is_logbook_vocabulary),
-the entry format alone, and not on is_logbook: a program on this client
-reaches the logbook only through the service's sockets, never by opening its
-directory.
+what programs speak to the service in, and not on is_logbook_service or
+is_append_only_record: a program on this client reaches the logbook only
+through the service's sockets, never by opening its directory.
 
 It re-exports nothing. Import each type it uses from the package that
 defines it, and name that package in your own pubspec: `Kind` from

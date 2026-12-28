@@ -2,7 +2,7 @@ name: is_logbook_client
 description: >-
   Reads and writes an is_logbook service over its Unix sockets: subscribe,
   tip and get on the read socket, one entry per request on the write socket.
-version: 0.16.0
+version: 0.16.1
 repository: https://github.com/intersyntactic/logbook/tree/main/packages/client
 
 resolution: workspace
@@ -16,5 +16,6 @@ dependencies:
   is_node_vocabulary: ^0.1.0
 
 dev_dependencies:
+  is_append_only_record: ^0.1.0
   lints: ^6.1.0
   test: ^1.33.0
