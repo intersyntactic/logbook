@@ -343,11 +343,13 @@ starts a fresh logbook: none of an older logbook's chains carry across.
   way the head ends with an empty line, and what follows is the flight director's
   own (is_logbook_vocabulary's `DecisionBody`). It joins that entry's
   trajectory.
-- An `Allow` lists only entries on chains its own trajectory owns:
+- An `Allow` lists only entries on chains its own trajectory owns, or
+  admitted to it (see Admissions):
   `refused unknown <id>` for one the logbook doesn't hold, `refused hole
-  <id>` for one whose bytes are lost, and `refused reads-not-on-trajectory
+  <id>` for one whose bytes are lost or whose admission may be, and
+  `refused reads-not-on-trajectory
   <id>` for one on another trajectory, on a decision's or the service's
-  chain, or on none.
+  chain, or on none and not admitted.
 - One decision per entry: a second is `refused decided-again <entry>`, and
   so is a decision on an entry of a decision chain, or one that names a
   decision chain as previous (both answer with that chain's proposal). A
@@ -425,6 +427,33 @@ against the unit (see Takes).
   name `take` or a kind the service places, whose chains are read by
   driver alone, nor a kind that closes or assigns a trajectory, which is on
   no trajectory's chain, nor a driver no `driver:` line names.
+
+#### Admissions
+
+An `event-admitted-to-mission` is the docking station admitting an entry,
+usually a message a relay translated, to a mission. It is on the docking
+station's own chain, and the entry it admits is on the relay's, so no
+trajectory owns either. The logbook reads three fields of its JSON body
+(is_logbook_vocabulary's `AdmissionTrajectory`) and ignores the rest:
+
+- `event`: the id of the entry it admits;
+- `startsTrajectory`, which is `true`: it starts a trajectory, whose id is
+  this admission's own; or
+- `trajectory`: the id of the trajectory it admits to. With neither, it
+  admits to none.
+
+One that says these badly, or has both `startsTrajectory` and
+`trajectory`, is `refused event-admitted-to-mission-body`.
+
+An `Allow` on a trajectory may list, in its `reads` lines, each admission to
+that trajectory and the one entry that admission's `event` names, so a
+driver can read what was said without a copy of it on the trajectory. It
+goes no further: what the admitted entry names in turn is never granted. An
+`event` that names an entry on another trajectory's chain, a decision's or
+the service's grants nothing. A driver still needs each kind on its
+`driver-reads:` line, and is sent the whole entry, so **put a relay's kind
+or `event-admitted-to-mission` there only when its entries hold nothing a
+driver may not read**.
 
 A driver's user reads by these two rules only from a process inside the
 unit its `driver:` line names. From anywhere else, an agent's program

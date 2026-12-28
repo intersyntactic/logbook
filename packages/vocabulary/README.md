@@ -17,6 +17,9 @@ What it holds:
 - `TakeBody`: a `take` entry's body, `user <uid>` and `nonce <hex>`, where
   the nonce is a `TakeNonce`: sixteen random bytes a driver's process
   mints once at start.
+- `AdmissionTrajectory`: what the logbook reads in an
+  `event-admitted-to-mission`'s body: the entry it admits, and the
+  trajectory it admits it to.
 - `AttachedBody`: an attaching entry's parent line and the rest.
 - `DecisionBody`: a decision's parent line, its head, an empty line,
   then the flight director's own bytes. Only an `Allow` has head lines:

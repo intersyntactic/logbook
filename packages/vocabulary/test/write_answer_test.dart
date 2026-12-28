@@ -48,6 +48,9 @@ void main() {
     'refused trajectory-closed-body': const RefusedWithoutDetail(
       RefusalWithoutDetail.trajectoryClosedBody,
     ),
+    'refused event-admitted-to-mission-body': const RefusedWithoutDetail(
+      RefusalWithoutDetail.eventAdmittedToMissionBody,
+    ),
     'refused users-assigned-not-root': const RefusedWithoutDetail(
       RefusalWithoutDetail.usersAssignedNotRoot,
     ),
@@ -321,6 +324,7 @@ void main() {
         RefusalWithoutDetail.noHeader ||
         RefusalWithoutDetail.missionEndedBody ||
         RefusalWithoutDetail.trajectoryClosedBody ||
+        RefusalWithoutDetail.eventAdmittedToMissionBody ||
         RefusalWithoutDetail.usersAssignedNotRoot ||
         RefusalWithoutDetail.noParent ||
         RefusalWithoutDetail.parentUnowned ||
