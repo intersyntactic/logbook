@@ -451,8 +451,9 @@ driver can read what was said without a copy of it on the trajectory. It
 goes no further: what the admitted entry names in turn is never granted. An
 `event` that names an entry on another trajectory's chain, a decision's or
 the service's grants nothing. A driver still needs each kind on its
-`driver-reads:` line, so **put a relay's kind there only when its entries
-hold nothing a driver may not read**.
+`driver-reads:` line, and is sent the whole entry, so **put a relay's kind
+or `event-admitted-to-mission` there only when its entries hold nothing a
+driver may not read**.
 
 A driver's user reads by these two rules only from a process inside the
 unit its `driver:` line names. From anywhere else, an agent's program

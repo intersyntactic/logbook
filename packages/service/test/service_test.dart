@@ -2914,6 +2914,30 @@ void main() {
       expect(() => table.bytes[0] = 0x78, throwsUnsupportedError);
     });
 
+    test('refuses an attaching kind no entry of which could attach', () {
+      for (final kind in [
+        'event-admitted-to-mission',
+        'driver-process-serving',
+        'driver-process-stopped',
+        'outcome-of-proposed-action',
+        'mission-ended',
+      ]) {
+        for (final line in ['attaching: $kind', 'attaches-as: $kind 1']) {
+          expect(
+            () => SenderTable.parse(bytesOf('1 $kind\n$line\n')),
+            throwsA(
+              isA<FormatException>().having(
+                (e) => e.message,
+                'message',
+                'line 2: $kind cannot attach',
+              ),
+            ),
+            reason: line,
+          );
+        }
+      }
+    });
+
     test('takes an attaches-as: line whose users are exactly those given '
         'the kind, wherever it stands', () {
       SenderTable.parse(bytesOf('attaches-as: piece 1 2\n1 piece\n2 piece\n'));

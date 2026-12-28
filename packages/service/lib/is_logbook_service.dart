@@ -270,6 +270,15 @@ final class SenderTable {
     null => kind == Kind.outcomeOfProposedAction || kind.writtenOnlyByService,
   };
 
+  /// Whether no entry of [kind] could ever attach: the service places it, or
+  /// reads its body, which so cannot start with a parent's id.
+  static bool _cannotAttach(Kind kind) =>
+      _placedByService(kind) ||
+      OwnershipKind.of(kind) != null ||
+      kind == Kind.eventAdmittedToMission ||
+      kind == Kind.driverProcessServing ||
+      kind == Kind.driverProcessStopped;
+
   /// [word] as a kind a sender may write. Throws a [FormatException] naming
   /// [line] when it is a kind only the service writes, or no kind.
   static SenderWritableKind _writable(String word, int line) =>
@@ -319,7 +328,7 @@ final class SenderTable {
       if (words.first == _attachingLabel) {
         for (final word in words.skip(1)) {
           final kind = _writable(word, n + 1);
-          if (OwnershipKind.of(kind) != null) {
+          if (_cannotAttach(kind)) {
             throw FormatException('line ${n + 1}: $word cannot attach');
           }
           attaching.add(kind);
@@ -328,7 +337,7 @@ final class SenderTable {
       }
       if (words.first == _attachesAsLabel) {
         final kind = _writable(words[1], n + 1);
-        if (_placedByService(kind) || OwnershipKind.of(kind) != null) {
+        if (_cannotAttach(kind)) {
           throw FormatException('line ${n + 1}: $kind cannot attach');
         }
         if (words.length < 3) {
@@ -450,9 +459,9 @@ final class SenderTable {
         for (final word in words.skip(2)) {
           final kind = _writable(word, n + 1);
           // A decision chain is read by the driver it names, never by
-          // trajectory, so no line may widen it to another driver's. An
-          // ownership kind's entries are on no trajectory's chain, so a
-          // line naming one could never grant anything.
+          // trajectory, so no line may widen it to another driver's. No
+          // driver reads an ownership kind either: an admission could
+          // name one that is on no trajectory's chain.
           if (_placedByService(kind) || OwnershipKind.of(kind) != null) {
             throw FormatException('line ${n + 1}: $word cannot be listed');
           }
